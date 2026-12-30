@@ -12,7 +12,8 @@ Row {
     height: 12
 
     Repeater {
-        model: Hyprland.workspaces.values
+        // Skip special (scratchpad) workspaces like the sticky note; they have negative ids
+        model: Hyprland.workspaces.values.filter(ws => ws.id > 0)
 
         delegate: Rectangle {
             id: pill
