@@ -18,7 +18,8 @@ Io.FileView {
 
     /*
      * Silences the on-screen popups for volume, brightness and
-     * battery. Notifications are Do Not Disturb's business.
+     * battery, except for a critical battery. Notifications are Do
+     * Not Disturb's business.
      */
     property bool osdMuted: false
 

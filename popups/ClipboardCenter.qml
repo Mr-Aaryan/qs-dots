@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Io
 
 import "../theme"
+import "../services"
 
 Item {
     id: clipboardCenter
@@ -122,12 +123,7 @@ Item {
 
         prepareImages();
 
-        Qt.callLater(function () {
-            if (clipboardList.count > 0)
-                clipboardList.currentIndex = 0;
-            else
-                clipboardList.currentIndex = -1;
-        });
+        Qt.callLater(restoreSelection);
     }
 
     // ============================================================
@@ -194,12 +190,193 @@ Item {
     property var filteredItems: {
         const query = searchText.trim().toLowerCase();
 
-        if (query === "")
-            return clipboardItems;
+        /*
+         * Copying a pin puts it back in the history. The pin already
+         * shows it, so leave that one out. A text cut short in the
+         * preview could be a different one with the same start, so
+         * those always stay.
+         */
+        const pinnedTexts = new Set(pins.filter(pin => !pin.isImage && !pin.text.endsWith("…")).map(pin => pin.text));
 
-        return clipboardItems.filter(item => {
+        const items = [...pins, ...clipboardItems.filter(item => !pinnedTexts.has(item.text))];
+
+        if (query === "")
+            return items;
+
+        return items.filter(item => {
             return item.text.toLowerCase().includes(query);
         });
+    }
+
+    // ============================================================
+    // SELECTION
+    // ============================================================
+
+    /*
+     * Where the selection goes back to after an entry is pinned or
+     * removed, or -1 for the usual place.
+     */
+    property int resumeIndex: -1
+
+    /*
+     * The usual place is the newest entry, below any pins, so opening
+     * and pressing Enter still pastes the last thing copied. While
+     * searching it is simply the first match.
+     */
+    function restoreSelection() {
+        const count = clipboardList.count;
+
+        let index = resumeIndex;
+
+        if (index === -1 && searchText.trim() === "")
+            index = filteredItems.findIndex(item => !item.pinned);
+
+        clipboardList.currentIndex = count === 0 ? -1 : Math.max(0, Math.min(index, count - 1));
+
+        if (count > 0)
+            clipboardList.positionViewAtIndex(clipboardList.currentIndex, ListView.Contain);
+
+        resumeIndex = -1;
+    }
+
+    // ============================================================
+    // PINS
+    //
+    // A pin is a file of its own, because cliphist drops old entries
+    // and a pin has to outlive that. Pinning moves an entry out of the
+    // history and unpinning puts it back at the top.
+    // ============================================================
+
+    /*
+     * Shaped like the history entries, with `pinned` set and the
+     * content in `file`.
+     */
+    property var pins: []
+
+    FileView {
+        id: pinsFile
+
+        path: Storage.dir + "/pins.json"
+
+        // Absent until something is pinned.
+        printErrors: false
+
+        onLoaded: {
+            try {
+                clipboardCenter.pins = JSON.parse(pinsFile.text());
+            } catch (error) {
+                clipboardCenter.pins = [];
+            }
+        }
+
+        Component.onCompleted: pinsFile.reload()
+    }
+
+    function setPins(pins) {
+        clipboardCenter.pins = pins;
+
+        pinsFile.setText(JSON.stringify(pins, null, 4));
+    }
+
+    /*
+     * One change at a time. `finish` only runs if the command worked,
+     * so an entry is never dropped from the list while it still
+     * exists, or the other way round.
+     */
+    property var finish: null
+
+    Process {
+        id: editProcess
+
+        onExited: function (exitCode) {
+            const finish = clipboardCenter.finish;
+
+            clipboardCenter.finish = null;
+
+            if (exitCode === 0)
+                finish();
+            else
+                console.log("Clipboard edit failed, exit code:", exitCode);
+
+            clipboardCenter.refresh();
+
+            Qt.callLater(clipboardCenter.restoreSelection);
+        }
+    }
+
+    function edit(command, finish) {
+        if (editProcess.running)
+            return;
+
+        resumeIndex = clipboardList.currentIndex;
+
+        clipboardCenter.finish = finish;
+
+        editProcess.command = ["sh", "-c", ...command];
+
+        editProcess.running = true;
+    }
+
+    function togglePin(item) {
+        if (!item)
+            return;
+
+        if (item.pinned) {
+            edit(['cliphist store < "$1" && rm -f "$1"', "unpin", item.file], () => {
+                setPins(pins.filter(pin => pin.id !== item.id));
+            });
+
+            return;
+        }
+
+        const stamp = Date.now();
+
+        const file = Storage.pinsDir + "/" + stamp + (item.isImage ? "." + item.extension : ".txt");
+
+        // Leaves the history only once the copy is safely on disk.
+        edit(['umask 077; mkdir -p "$3" && printf "%s\\n" "$1" | cliphist decode > "$2.tmp" && [ -s "$2.tmp" ] && mv "$2.tmp" "$2" && printf "%s\\n" "$1" | cliphist delete', "pin", item.rawLine, file, Storage.pinsDir], () => {
+            const pin = Object.assign({}, item, {
+                id: "pin-" + stamp,
+                pinned: true,
+                file: file,
+                imagePath: item.isImage ? file : "",
+                rawLine: ""
+            });
+
+            setPins([pin, ...pins]);
+        });
+    }
+
+    function removeItem(item) {
+        if (!item)
+            return;
+
+        if (item.pinned) {
+            edit(['rm -f "$1"', "remove", item.file], () => {
+                setPins(pins.filter(pin => pin.id !== item.id));
+            });
+
+            return;
+        }
+
+        edit(['printf "%s\\n" "$1" | cliphist delete && { [ -z "$2" ] || rm -f "$2"; }', "remove", item.rawLine, item.imagePath], () => {});
+    }
+
+    function currentItem() {
+        return filteredItems[clipboardList.currentIndex] ?? null;
+    }
+
+    // Shared by the list and the search field.
+    function handleEditKey(event) {
+        if (event.key === Qt.Key_Delete) {
+            removeItem(currentItem());
+
+            event.accepted = true;
+        } else if (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier)) {
+            togglePin(currentItem());
+
+            event.accepted = true;
+        }
     }
 
     /*
@@ -207,13 +384,7 @@ Item {
      * to the first result.
      */
     onSearchTextChanged: {
-        Qt.callLater(function () {
-            if (clipboardList.count > 0) {
-                clipboardList.currentIndex = 0;
-            } else {
-                clipboardList.currentIndex = -1;
-            }
-        });
+        Qt.callLater(restoreSelection);
     }
 
     // ============================================================
@@ -263,7 +434,10 @@ Item {
 
         clipboardCenter.pendingCopyId = item.id;
 
-        copyProcess.command = ["sh", "-c", "printf '%s\\n' \"$1\" | cliphist decode | wl-copy", "clipboard-copy", item.rawLine];
+        if (item.pinned)
+            copyProcess.command = ["sh", "-c", 'wl-copy < "$1"', "clipboard-copy", item.file];
+        else
+            copyProcess.command = ["sh", "-c", "printf '%s\\n' \"$1\" | cliphist decode | wl-copy", "clipboard-copy", item.rawLine];
 
         copyProcess.running = true;
     }
@@ -315,8 +489,9 @@ Item {
         searchText = "";
         searchInput.text = "";
 
-        clipboardList.currentIndex = clipboardList.count > 0 ? 0 : -1;
         clipboardList.positionViewAtBeginning();
+
+        restoreSelection();
 
         refresh();
 
@@ -374,6 +549,48 @@ Item {
     // ============================================================
     // SLIDE ANIMATION
     // ============================================================
+
+    // Small icon button on a row.
+    component RowButton: Rectangle {
+        id: rowButton
+
+        property string icon: ""
+
+        property color hoverColor: Colors.accent
+
+        signal clicked
+
+        Layout.preferredWidth: 24
+        Layout.preferredHeight: 24
+
+        radius: 7
+
+        color: buttonMouse.containsMouse ? rowButton.hoverColor : Colors.base
+
+        Text {
+            anchors.centerIn: parent
+
+            text: rowButton.icon
+
+            color: buttonMouse.containsMouse ? Colors.base : Colors.subtext
+
+            font.pixelSize: 14
+
+            textFormat: Text.PlainText
+        }
+
+        MouseArea {
+            id: buttonMouse
+
+            anchors.fill: parent
+
+            hoverEnabled: true
+
+            cursorShape: Qt.PointingHandCursor
+
+            onClicked: rowButton.clicked()
+        }
+    }
 
     Item {
         id: revealArea
@@ -572,6 +789,12 @@ Item {
                                     Keys.onReturnPressed: clipboardCenter.copyCurrent()
                                     Keys.onEnterPressed: clipboardCenter.copyCurrent()
 
+                                    // Delete edits the search text until the cursor is at its end.
+                                    Keys.onPressed: event => {
+                                        if (event.key !== Qt.Key_Delete || searchInput.cursorPosition === searchInput.length)
+                                            clipboardCenter.handleEditKey(event);
+                                    }
+
                                     Keys.onEscapePressed: {
                                         clipboardCenter.close();
                                     }
@@ -683,6 +906,11 @@ Item {
                          * to move focus there first.
                          */
                         Keys.onPressed: event => {
+                            clipboardCenter.handleEditKey(event);
+
+                            if (event.accepted)
+                                return;
+
                             if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
                                 return;
 
@@ -731,7 +959,10 @@ Item {
                             required property var modelData
                             required property int index
 
-                            readonly property bool imageReady: clipboardCenter.readyImages[modelData.id] === true
+                            readonly property bool pinned: modelData.pinned === true
+
+                            // A pinned image is its own file, always there.
+                            readonly property bool imageReady: modelData.isImage && (pinned || clipboardCenter.readyImages[modelData.id] === true)
 
                             width: clipboardList.width
 
@@ -743,7 +974,7 @@ Item {
                              * Keyboard-selected item and hovered item
                              * share the same highlight.
                              */
-                            color: clipboardList.currentIndex === index || clipboardMouse.containsMouse ? Colors.surface : "transparent"
+                            color: clipboardList.currentIndex === index || rowHover.hovered ? Colors.surface : "transparent"
 
                             Behavior on color {
                                 ColorAnimation {
@@ -774,9 +1005,10 @@ Item {
                                     Text {
                                         anchors.centerIn: parent
 
-                                        text: `${clipboardDelegate.index + 1}`
+                                        // Numbered from the newest entry, not counting pins.
+                                        text: clipboardDelegate.pinned ? "󰐃" : `${clipboardDelegate.index + 1 - clipboardCenter.filteredItems.findIndex(item => !item.pinned)}`
 
-                                        color: Colors.subtext
+                                        color: clipboardDelegate.pinned ? Colors.accent : Colors.subtext
 
                                         font.family: Typography.ui
                                         font.pixelSize: Typography.xs
@@ -813,6 +1045,10 @@ Item {
                                         source: clipboardDelegate.imageReady ? "file://" + clipboardDelegate.modelData.imagePath : ""
 
                                         fillMode: Image.PreserveAspectFit
+
+                                        // Shown at 78px. Full size would cost megabytes a row.
+                                        sourceSize.width: 160
+                                        sourceSize.height: 160
 
                                         asynchronous: true
                                         cache: false
@@ -871,6 +1107,10 @@ Item {
                                     spacing: 2
 
                                     Text {
+                                        Layout.fillWidth: true
+
+                                        elide: Text.ElideRight
+
                                         text: "Image"
 
                                         color: Colors.text
@@ -883,6 +1123,10 @@ Item {
                                     }
 
                                     Text {
+                                        Layout.fillWidth: true
+
+                                        elide: Text.ElideRight
+
                                         text: clipboardDelegate.modelData.imageWidth + "x" + clipboardDelegate.modelData.imageHeight + "  " + clipboardDelegate.modelData.extension.toUpperCase()
 
                                         color: Colors.subtext
@@ -895,48 +1139,64 @@ Item {
                                 }
 
                                 // =====================================
-                                // COPY BUTTON / COPIED BADGE
-                                //
-                                // The whole row is the click target, so
-                                // this is a pure affordance — it carries
-                                // no MouseArea of its own.
+                                // PIN / DELETE
+                                // =====================================
+
+                                RowLayout {
+                                    visible: rowHover.hovered && !copiedBadge.visible
+
+                                    spacing: 4
+
+                                    RowButton {
+                                        icon: clipboardDelegate.pinned ? "󰐄" : "󰐃"
+
+                                        onClicked: {
+                                            clipboardList.currentIndex = clipboardDelegate.index;
+
+                                            clipboardCenter.togglePin(clipboardDelegate.modelData);
+                                        }
+                                    }
+
+                                    RowButton {
+                                        icon: "󰩺"
+
+                                        hoverColor: Colors.error
+
+                                        onClicked: {
+                                            clipboardList.currentIndex = clipboardDelegate.index;
+
+                                            clipboardCenter.removeItem(clipboardDelegate.modelData);
+                                        }
+                                    }
+                                }
+
+                                // =====================================
+                                // COPIED BADGE
                                 // =====================================
 
                                 Rectangle {
-                                    id: copyButton
+                                    id: copiedBadge
 
-                                    readonly property bool copied: clipboardCenter.copiedId === clipboardDelegate.modelData.id
+                                    visible: clipboardCenter.copiedId === clipboardDelegate.modelData.id
 
-                                    visible: clipboardMouse.containsMouse || copyButton.copied
-
-                                    Layout.preferredWidth: copyButton.copied ? copyLabel.implicitWidth + 16 : 30
-
+                                    Layout.preferredWidth: copiedLabel.implicitWidth + 16
                                     Layout.preferredHeight: 30
 
                                     radius: 7
 
-                                    color: copyButton.copied ? Colors.accent : Colors.surface
-
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: 120
-                                        }
-                                    }
+                                    color: Colors.accent
 
                                     Text {
-                                        id: copyLabel
+                                        id: copiedLabel
 
                                         anchors.centerIn: parent
 
-                                        text: copyButton.copied ? "󰄬 Copied" : "󰆏"
+                                        text: "󰄬 Copied"
 
-                                        color: copyButton.copied ? Colors.base : Colors.text
+                                        color: Colors.base
 
                                         font.family: Typography.mono
-
-                                        font.pixelSize: copyButton.copied ? Typography.xs : 16
-
-                                        font.weight: Typography.normal
+                                        font.pixelSize: Typography.xs
 
                                         textFormat: Text.PlainText
                                     }
@@ -946,18 +1206,22 @@ Item {
                             // =============================================
                             // ROW HOVER + COPY
                             //
-                            // This sits on top of the whole row and owns
-                            // both hover and clicks, so clicking anywhere
-                            // in the row — including the copy button —
-                            // copies the entry.
+                            // Clicking anywhere in the row copies it. This
+                            // sits under the row so the buttons get their
+                            // own clicks, and hover comes from a handler,
+                            // which moving onto a button does not end.
                             // =============================================
+
+                            HoverHandler {
+                                id: rowHover
+                            }
 
                             MouseArea {
                                 id: clipboardMouse
 
                                 anchors.fill: parent
 
-                                hoverEnabled: true
+                                z: -1
 
                                 cursorShape: Qt.PointingHandCursor
 

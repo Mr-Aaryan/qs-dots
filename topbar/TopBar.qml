@@ -109,6 +109,16 @@ PanelWindow {
         }
 
         Region {
+            x: trayMenu.x
+            y: trayMenu.y
+
+            width: trayMenu.opened ? trayMenu.width : 0
+            height: trayMenu.opened ? trayMenu.height : 0
+
+            intersection: Intersection.Combine
+        }
+
+        Region {
             x: controlCenter.x
             y: controlCenter.y
 
@@ -124,18 +134,43 @@ PanelWindow {
 
         windows: [topbar]
 
-        active: notificationCenter.opened || clipboardCenter.opened || networkCenter.opened || dashboardCenter.opened || controlCenter.opened
+        active: notificationCenter.opened || clipboardCenter.opened || networkCenter.opened || dashboardCenter.opened || controlCenter.opened || trayMenu.opened
 
-        onCleared: {
-            notificationCenter.close();
-            clipboardCenter.close();
-            networkCenter.close();
-            dashboardCenter.close();
-            controlCenter.close();
-        }
+        onCleared: topbar.closePopups()
+    }
+
+    // The tray menu gives way to any panel, however that was opened.
+    readonly property bool panelOpened: notificationCenter.opened || clipboardCenter.opened || networkCenter.opened || dashboardCenter.opened || controlCenter.opened
+
+    onPanelOpenedChanged: {
+        if (topbar.panelOpened)
+            trayMenu.close();
+    }
+
+    /*
+     * Escape goes back one step where there is one, and closes the
+     * popup otherwise.
+     */
+    function stepBack() {
+        if (controlCenter.timerPickerOpen)
+            controlCenter.timerPickerOpen = false;
+        else if (dashboardCenter.editingUserName)
+            dashboardCenter.editingUserName = false;
+        else if (networkCenter.opened && networkCenter.detailView)
+            networkCenter.showList();
+        else if (trayMenu.opened && trayMenu.inSubmenu)
+            trayMenu.goBack();
+        else
+            topbar.closePopups();
     }
 
     function closePopups() {
+        trayMenu.close();
+
+        topbar.closePanels();
+    }
+
+    function closePanels() {
         notificationCenter.close();
         clipboardCenter.close();
         networkCenter.close();
@@ -261,6 +296,12 @@ PanelWindow {
         }
     }
 
+    TrayMenu {
+        id: trayMenu
+
+        y: topbar.barHeight + 8
+    }
+
     Rectangle {
         id: bar
 
@@ -271,6 +312,15 @@ PanelWindow {
 
         color: Colors.panel
         radius: 8
+
+        // Inside the bar because a Shortcut finds its window through an item.
+        Shortcut {
+            sequence: "Escape"
+
+            enabled: popupGrab.active
+
+            onActivated: topbar.stepBack()
+        }
 
         Row {
             id: leftGroup
@@ -289,10 +339,38 @@ PanelWindow {
 
             SysTray {
                 anchors.verticalCenter: parent.verticalCenter
+
+                onActivated: trayMenu.close()
+
+                onMenuRequested: (menu, icon) => {
+                    const centerX = icon.mapToItem(trayMenu.parent, icon.width / 2, 0).x;
+
+                    topbar.closePanels();
+
+                    trayMenu.toggle(menu, centerX);
+                }
+            }
+        }
+
+        Indicators {
+            anchors.left: clock.right
+            anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+
+            // Where the timer is started and cancelled.
+            onTimerClicked: {
+                notificationCenter.close();
+                clipboardCenter.close();
+                networkCenter.close();
+                dashboardCenter.close();
+
+                controlCenter.toggle();
             }
         }
 
         Clock {
+            id: clock
+
             anchors.centerIn: parent
 
             onClicked: {

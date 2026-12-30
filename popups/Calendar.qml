@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../theme"
 import "../services"
+import "../shared/NepaliDate.js" as NepaliDate
 
 Item {
     id: calendar
@@ -234,6 +235,27 @@ Item {
                     }
                 }
             }
+        }
+
+        // ========================================================
+        // NEPALI DATE
+        //
+        // Of the selected day, which is today until one is picked.
+        // ========================================================
+
+        Text {
+            Layout.fillWidth: true
+
+            visible: text !== ""
+
+            text: NepaliDate.format(calendar.selectedYear, calendar.selectedMonth, calendar.selectedDay)
+
+            color: Colors.accent
+
+            font.family: Typography.ui
+            font.pixelSize: Typography.xs
+
+            textFormat: Text.PlainText
         }
 
         // ========================================================

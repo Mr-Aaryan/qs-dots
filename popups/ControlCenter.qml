@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Quickshell
 import Quickshell.Io
 import Quickshell.Bluetooth
 import Quickshell.Services.Pipewire
@@ -221,49 +220,15 @@ Item {
     // TIMER
     // ============================================================
 
-    property int timerRemaining: 0
-
-    readonly property bool timerRunning: controlCenter.timerRemaining > 0
-
     property bool timerPickerOpen: false
 
     readonly property var timerPresets: [5, 10, 25, 45]
-
-    Timer {
-        interval: 1000
-        repeat: true
-
-        running: controlCenter.timerRemaining > 0
-
-        onTriggered: {
-            controlCenter.timerRemaining -= 1;
-
-            if (controlCenter.timerRemaining <= 0) {
-                controlCenter.timerRemaining = 0;
-
-                timerDoneProcess.command = ["notify-send", "-u", "critical", "-a", "Quickshell", "Timer", "Time's up"];
-
-                timerDoneProcess.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: timerDoneProcess
-    }
-
-    function timerLabel() {
-        const minutes = Math.floor(controlCenter.timerRemaining / 60);
-        const seconds = controlCenter.timerRemaining % 60;
-
-        return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
-    }
 
     function startTimer(seconds) {
         if (seconds <= 0)
             return;
 
-        controlCenter.timerRemaining = seconds;
+        Countdown.start(seconds);
 
         controlCenter.timerPickerOpen = false;
     }
@@ -286,8 +251,8 @@ Item {
     }
 
     function pressTimer() {
-        if (controlCenter.timerRunning) {
-            controlCenter.timerRemaining = 0;
+        if (Countdown.running) {
+            Countdown.cancel();
 
             return;
         }
@@ -338,7 +303,7 @@ Item {
         if (key === "dnd")
             return Settings.dnd;
 
-        return controlCenter.timerRunning;
+        return Countdown.running;
     }
 
     function toggleEnabled(key) {
@@ -349,8 +314,8 @@ Item {
     }
 
     function toggleLabel(key) {
-        if (key === "timer" && controlCenter.timerRunning)
-            return controlCenter.timerLabel();
+        if (key === "timer" && Countdown.running)
+            return Countdown.label;
 
         if (key === "bluetooth" && !controlCenter.btAvailable)
             return "Bluetooth off";
@@ -420,14 +385,17 @@ Item {
             icon: "󰍹"
         },
         {
-            key: "placeholder2",
-            icon: "󰇘"
+            key: "record",
+            icon: "󰻃"
         },
     ]
 
     function circleIcon(key) {
         if (key === "mic")
             return controlCenter.micMuted ? "󰍭" : "󰍬";
+
+        if (key === "record" && Recorder.recording)
+            return "󰙧";
 
         if (key === "popups" && Settings.osdMuted)
             return "󰶐";
@@ -447,14 +415,10 @@ Item {
         if (key === "mic")
             return controlCenter.micMuted;
 
-        if (key === "popups")
-            return Settings.osdMuted;
+        if (key === "record")
+            return Recorder.recording;
 
-        return false;
-    }
-
-    function circleEnabled(key) {
-        return key === "caffeine" || key === "mic" || key === "popups";
+        return Settings.osdMuted;
     }
 
     function circleTip(key) {
@@ -464,10 +428,32 @@ Item {
         if (key === "mic")
             return controlCenter.micMuted ? "Microphone muted" : "Microphone on";
 
+        if (key === "record")
+            return Recorder.recording ? "Stop recording" : "Record screen • right-click for an area";
+
         return Settings.osdMuted ? "Screen popups off" : "Screen popups on";
     }
 
-    function pressCircle(key) {
+    // `alternate` is a right click. Only recording has one.
+    function pressCircle(key, alternate) {
+        if (key === "record") {
+            if (Recorder.busy) {
+                Recorder.stop();
+
+                return;
+            }
+
+            // Closed first, so the panel is not in the recording.
+            controlCenter.close();
+
+            Recorder.start(alternate ? "area" : "screen");
+
+            return;
+        }
+
+        if (alternate)
+            return;
+
         if (key === "caffeine") {
             controlCenter.toggleCaffeine();
 
@@ -508,54 +494,11 @@ Item {
         id: actionProcess
     }
 
-    // ------------------------------------------------------------
-    // WALLPAPER PICKER
-    // ------------------------------------------------------------
-
-    readonly property string wallpaperDir: Quickshell.env("HOME") + "/Pictures/wallpaper"
-
-    property bool wallpaperPickerOpen: false
-
-    Process {
-        id: wallpaperProcess
-    }
-
-    function applyWallpaper(path) {
-        if (wallpaperProcess.running)
-            return;
-
-        /*
-         * Set the wallpaper, then re-theme from it. --prefer is
-         * required: matugen 4 refuses to choose between multiple
-         * source colours when it cannot detect a terminal, which is
-         * exactly how it runs from here.
-         */
-        wallpaperProcess.command = ["bash", "-c", 'hyprctl hyprpaper wallpaper ",$1"; matugen --prefer saturation image "$1"', "wallpaper", path];
-
-        wallpaperProcess.running = true;
-
-        /*
-         * The picker deliberately stays open — the shell re-themes
-         * live, so browsing through several is the point.
-         */
-    }
-
     function pressAction(key) {
-        if (key === "placeholder")
-            return;
         if (key === "screenshot") {
             actionProcess.command = ["bash", "-c", 'grimshot --notify savecopy area "$HOME/Pictures/screenshots/screenshot-$(date +%Y-%m-%d_%H-%M-%S).png"'];
         } else if (key === "colorpicker") {
             actionProcess.command = ["hyprpicker", "-a"];
-        } else if (key === "wallpaper") {
-            /*
-             * Pick a random wallpaper, then re-theme from it.
-             *
-             * --prefer is required: matugen 4 refuses to choose
-             * between multiple source colours when it cannot detect
-             * a terminal, which is exactly how it runs from here.
-             */
-            actionProcess.command = ["bash", "-c", 'f=$(find "$HOME/Pictures/wallpaper" -type f | shuf -n 1); [ -n "$f" ] || exit 0; hyprctl hyprpaper wallpaper ",$f"; matugen --prefer saturation image "$f"'];
         } else {
             return;
         }
@@ -575,7 +518,6 @@ Item {
 
     function open() {
         controlCenter.timerPickerOpen = false;
-        controlCenter.wallpaperPickerOpen = false;
 
         if (controlCenter.sinkAudio)
             controlCenter.volume = controlCenter.sinkAudio.volume;
@@ -587,7 +529,6 @@ Item {
         controlCenter.opened = false;
 
         controlCenter.timerPickerOpen = false;
-        controlCenter.wallpaperPickerOpen = false;
     }
 
     function toggle() {
@@ -932,8 +873,6 @@ Item {
 
                                     readonly property bool active: controlCenter.circleActive(circleSlot.modelData.key)
 
-                                    readonly property bool usable: controlCenter.circleEnabled(circleSlot.modelData.key)
-
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 44
 
@@ -949,8 +888,6 @@ Item {
 
                                         border.width: 1
                                         border.color: circleSlot.active ? Colors.accent : Colors.subtext
-
-                                        opacity: circleSlot.usable ? 1 : 0.35
 
                                         Behavior on color {
                                             ColorAnimation {
@@ -977,12 +914,12 @@ Item {
 
                                             hoverEnabled: true
 
-                                            enabled: circleSlot.usable
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
 
                                             cursorShape: Qt.PointingHandCursor
 
-                                            onClicked: {
-                                                controlCenter.pressCircle(circleSlot.modelData.key);
+                                            onClicked: function (mouse) {
+                                                controlCenter.pressCircle(circleSlot.modelData.key, mouse.button === Qt.RightButton);
                                             }
                                         }
 
@@ -1017,10 +954,6 @@ Item {
 
                                 required property var modelData
 
-                                readonly property bool usable: actionTile.modelData.key !== "placeholder"
-
-                                readonly property bool expandable: actionTile.modelData.key === "wallpaper"
-
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 54
 
@@ -1030,8 +963,6 @@ Item {
 
                                 border.width: 1
                                 border.color: Colors.surface
-
-                                opacity: actionTile.usable ? 1 : 0.45
 
                                 Behavior on color {
                                     ColorAnimation {
@@ -1043,12 +974,7 @@ Item {
                                     anchors.fill: parent
 
                                     anchors.leftMargin: 12
-
-                                    /*
-                                     * Leave room for the chevron so the
-                                     * label never runs underneath it.
-                                     */
-                                    anchors.rightMargin: actionTile.expandable ? 34 : 10
+                                    anchors.rightMargin: 10
 
                                     spacing: 9
 
@@ -1086,66 +1012,10 @@ Item {
 
                                     hoverEnabled: true
 
-                                    enabled: actionTile.usable
-
                                     cursorShape: Qt.PointingHandCursor
 
                                     onClicked: {
                                         controlCenter.pressAction(actionTile.modelData.key);
-                                    }
-                                }
-
-                                /*
-                                 * Declared after the tile's MouseArea so it
-                                 * stacks above it and gets the click — the
-                                 * tile area would otherwise swallow it.
-                                 */
-                                Rectangle {
-                                    visible: actionTile.expandable
-
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 6
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    width: 26
-                                    height: 26
-
-                                    radius: 13
-
-                                    color: chevronMouse.containsMouse ? Colors.base : "transparent"
-
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: 120
-                                        }
-                                    }
-
-                                    Text {
-                                        anchors.centerIn: parent
-
-                                        text: "󰅂"
-
-                                        color: chevronMouse.containsMouse ? Colors.accent : Colors.subtext
-
-                                        font.pixelSize: 16
-
-                                        textFormat: Text.PlainText
-                                    }
-
-                                    MouseArea {
-                                        id: chevronMouse
-
-                                        anchors.fill: parent
-
-                                        hoverEnabled: true
-
-                                        cursorShape: Qt.PointingHandCursor
-
-                                        onClicked: {
-                                            wallpaperGrid.refresh();
-
-                                            controlCenter.wallpaperPickerOpen = true;
-                                        }
                                     }
                                 }
                             }
@@ -1158,110 +1028,6 @@ Item {
                      */
                     Item {
                         Layout.fillHeight: true
-                    }
-                }
-
-                // =================================================
-                // WALLPAPER PICKER
-                // =================================================
-
-                Rectangle {
-                    anchors.fill: parent
-
-                    radius: 12
-
-                    color: Colors.base
-
-                    visible: controlCenter.wallpaperPickerOpen
-
-                    ColumnLayout {
-                        anchors.fill: parent
-
-                        anchors.margins: 14
-
-                        spacing: 10
-
-                        RowLayout {
-                            Layout.fillWidth: true
-
-                            spacing: 8
-
-                            Rectangle {
-                                Layout.preferredWidth: 26
-                                Layout.preferredHeight: 26
-
-                                radius: 7
-
-                                color: backMouse.containsMouse ? Colors.surface : "transparent"
-
-                                Text {
-                                    anchors.centerIn: parent
-
-                                    text: "󰅁"
-
-                                    color: Colors.text
-
-                                    font.pixelSize: 16
-
-                                    textFormat: Text.PlainText
-                                }
-
-                                MouseArea {
-                                    id: backMouse
-
-                                    anchors.fill: parent
-
-                                    hoverEnabled: true
-
-                                    cursorShape: Qt.PointingHandCursor
-
-                                    onClicked: {
-                                        controlCenter.wallpaperPickerOpen = false;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-
-                                text: "Wallpaper"
-
-                                color: Colors.text
-
-                                font.family: Typography.ui
-
-                                font.pixelSize: Typography.md
-
-                                font.bold: true
-
-                                textFormat: Text.PlainText
-                            }
-
-                            Text {
-                                text: wallpaperGrid.count + ""
-
-                                color: Colors.subtext
-
-                                font.family: Typography.ui
-
-                                font.pixelSize: Typography.xs
-
-                                textFormat: Text.PlainText
-                            }
-                        }
-
-                        WallpaperGrid {
-                            id: wallpaperGrid
-
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            columns: 2
-
-                            onSelected: function (path) {
-                                controlCenter.applyWallpaper(path);
-                            }
-                        }
                     }
                 }
 

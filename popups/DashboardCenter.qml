@@ -508,10 +508,12 @@ df -B1 --output=target,size,used / "$HOME" 2>/dev/null | awk 'NR>1 && !seen[$1]+
         currentDate = Qt.formatDate(now, "MMM d");
     }
 
+    // Neither this nor the uptime below runs while nobody can see it.
     Timer {
         interval: 1000
-        running: true
+        running: dashboardCenter.opened
         repeat: true
+        triggeredOnStart: true
 
         onTriggered: {
             dashboardCenter.updateDateTime();
@@ -525,8 +527,6 @@ df -B1 --output=target,size,used / "$HOME" 2>/dev/null | awk 'NR>1 && !seen[$1]+
 
         command: ["sh", "-c", "uptime -p | sed 's/^up //'"]
 
-        running: true
-
         stdout: StdioCollector {
             onStreamFinished: {
                 const value = text.trim();
@@ -539,8 +539,9 @@ df -B1 --output=target,size,used / "$HOME" 2>/dev/null | awk 'NR>1 && !seen[$1]+
 
     Timer {
         interval: 60000
-        running: true
+        running: dashboardCenter.opened
         repeat: true
+        triggeredOnStart: true
 
         onTriggered: {
             uptimeProcess.running = true;
@@ -841,6 +842,10 @@ df -B1 --output=target,size,used / "$HOME" 2>/dev/null | awk 'NR>1 && !seen[$1]+
                                         source: dashboardCenter.profileImage
 
                                         fillMode: Image.PreserveAspectCrop
+
+                                        // Shown at 46px; the file can be any size.
+                                        sourceSize.width: 128
+                                        sourceSize.height: 128
 
                                         asynchronous: true
                                         cache: true

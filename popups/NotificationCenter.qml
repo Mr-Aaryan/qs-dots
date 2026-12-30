@@ -14,6 +14,8 @@ Item {
 
     property bool opened: false
 
+    onOpenedChanged: Notifications.viewing = notificationCenter.opened
+
     readonly property int panelWidth: 320
     readonly property int panelHeight: 420
 
@@ -66,44 +68,28 @@ Item {
     }
 
     // ============================================================
-    // GROUP NOTIFICATIONS
+    // ROWS
     // ============================================================
 
-    function buildGroups() {
-        const groups = [];
+    /*
+     * One row per notification, with the day's label on the first of
+     * each day. Flat, so the list only builds the rows on screen.
+     */
+    readonly property var rows: {
+        let previous = "";
 
-        for (let i = 0; i < notificationCenter.notifications.length; i++) {
-            const entry = notificationCenter.notifications[i];
-
+        return notificationCenter.notifications.map(entry => {
             const label = dateLabel(entry.timestamp);
 
-            let group = null;
+            const row = {
+                entry: entry,
+                label: label !== previous ? label : ""
+            };
 
-            for (let j = 0; j < groups.length; j++) {
-                if (groups[j].label === label) {
-                    group = groups[j];
-                    break;
-                }
-            }
+            previous = label;
 
-            if (group === null) {
-                group = {
-                    label: label,
-                    timestamp: entry.timestamp,
-                    items: []
-                };
-
-                groups.push(group);
-            }
-
-            group.items.push(entry);
-        }
-
-        return groups;
-    }
-
-    property var notificationGroups: {
-        return buildGroups();
+            return row;
+        });
     }
 
     // ============================================================
@@ -321,14 +307,27 @@ Item {
 
                         clip: true
 
-                        spacing: 12
+                        spacing: 6
 
-                        model: notificationCenter.notificationGroups
+                        model: notificationCenter.rows
 
                         delegate: Column {
-                            id: groupDelegate
+                            id: row
 
                             required property var modelData
+
+                            readonly property var entry: row.modelData.entry
+
+                            /*
+                             * The live notification while there is one,
+                             * since apps update them in place, and the
+                             * copy taken on arrival after that.
+                             */
+                            readonly property string appName: row.entry.notification?.appName ?? row.entry.appName
+                            readonly property string summary: row.entry.notification?.summary ?? row.entry.summary
+                            readonly property string body: row.entry.notification?.body ?? row.entry.body
+
+                            property bool expanded: false
 
                             width: notificationList.width
 
@@ -339,16 +338,16 @@ Item {
                             // =========================================
 
                             Text {
+                                visible: row.modelData.label !== ""
+
                                 width: parent.width
 
-                                text: groupDelegate.modelData.label
+                                text: row.modelData.label
 
                                 color: Colors.subtext
 
                                 font.family: Typography.ui
-
                                 font.pixelSize: Typography.sm
-
                                 font.bold: true
 
                                 textFormat: Text.PlainText
@@ -358,147 +357,158 @@ Item {
                             }
 
                             // =========================================
-                            // NOTIFICATIONS
+                            // CARD
                             // =========================================
 
-                            Column {
+                            Rectangle {
                                 width: parent.width
+                                height: cardText.implicitHeight + 18
 
-                                spacing: 6
+                                radius: 8
 
-                                Repeater {
-                                    model: groupDelegate.modelData.items
+                                color: Colors.surface
 
-                                    delegate: Rectangle {
-                                        id: notificationCard
+                                MouseArea {
+                                    anchors.fill: parent
 
-                                        required property var modelData
+                                    enabled: bodyText.truncated || row.expanded
 
-                                        width: parent.width
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-                                        height: 62
+                                    onClicked: row.expanded = !row.expanded
+                                }
 
-                                        radius: 8
+                                ColumnLayout {
+                                    id: cardText
 
-                                        color: Colors.surface
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 6
+                                    anchors.topMargin: 9
 
-                                        RowLayout {
-                                            anchors.fill: parent
+                                    spacing: 2
 
-                                            anchors.leftMargin: 9
-                                            anchors.rightMargin: 6
+                                    RowLayout {
+                                        Layout.fillWidth: true
 
-                                            spacing: 8
+                                        spacing: 6
 
-                                            // =========================
-                                            // TEXT
-                                            // =========================
+                                        Text {
+                                            Layout.fillWidth: true
 
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
+                                            text: row.appName
 
-                                                Layout.alignment: Qt.AlignVCenter
+                                            color: Colors.accent
 
-                                                spacing: 2
+                                            font.family: Typography.ui
+                                            font.pixelSize: Typography.xs
 
-                                                Text {
-                                                    Layout.fillWidth: true
+                                            elide: Text.ElideRight
 
-                                                    text: notificationCard.modelData.notification.summary
+                                            textFormat: Text.PlainText
+                                        }
 
-                                                    color: Colors.text
+                                        Text {
+                                            text: Qt.formatTime(row.entry.timestamp, "h:mm AP")
 
-                                                    font.family: Typography.ui
+                                            color: Colors.subtext
 
-                                                    font.pixelSize: Typography.sm
+                                            font.family: Typography.ui
+                                            font.pixelSize: Typography.xs
 
-                                                    font.weight: Typography.demiBold
+                                            textFormat: Text.PlainText
+                                        }
 
-                                                    elide: Text.ElideRight
+                                        // =========================
+                                        // DISMISS
+                                        // =========================
 
-                                                    maximumLineCount: 1
+                                        Rectangle {
+                                            Layout.preferredWidth: 22
+                                            Layout.preferredHeight: 22
 
-                                                    textFormat: Text.PlainText
-                                                }
+                                            radius: 6
 
-                                                Text {
-                                                    Layout.fillWidth: true
+                                            color: dismissMouse.containsMouse ? "#ef4444" : "transparent"
 
-                                                    text: notificationCard.modelData.notification.body
-
-                                                    color: Colors.bodyText
-
-                                                    font.family: Typography.ui
-
-                                                    font.pixelSize: Typography.xs
-
-                                                    elide: Text.ElideRight
-
-                                                    maximumLineCount: 2
-
-                                                    wrapMode: Text.Wrap
-
-                                                    textFormat: Text.PlainText
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
                                                 }
                                             }
 
-                                            // =========================
-                                            // DISMISS
-                                            // =========================
+                                            Text {
+                                                anchors.centerIn: parent
 
-                                            Rectangle {
-                                                id: dismissButton
+                                                text: "×"
 
-                                                Layout.preferredWidth: 28
-                                                Layout.preferredHeight: 28
+                                                color: dismissMouse.containsMouse ? "#ffffff" : Colors.subtext
 
-                                                Layout.alignment: Qt.AlignVCenter
+                                                font.family: Typography.ui
+                                                font.pixelSize: 16
 
-                                                radius: 7
+                                                textFormat: Text.PlainText
+                                            }
 
-                                                color: dismissMouse.containsMouse ? "#ef4444" : "transparent"
+                                            MouseArea {
+                                                id: dismissMouse
 
-                                                Behavior on color {
-                                                    ColorAnimation {
-                                                        duration: 120
-                                                    }
-                                                }
+                                                anchors.fill: parent
 
-                                                Text {
-                                                    anchors.centerIn: parent
+                                                hoverEnabled: true
 
-                                                    text: "×"
+                                                cursorShape: Qt.PointingHandCursor
 
-                                                    color: dismissMouse.containsMouse ? "#ffffff" : Colors.subtext
-
-                                                    font.family: Typography.ui
-
-                                                    font.pixelSize: 16
-
-                                                    textFormat: Text.PlainText
-
-                                                    Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: 120
-                                                        }
-                                                    }
-                                                }
-
-                                                MouseArea {
-                                                    id: dismissMouse
-
-                                                    anchors.fill: parent
-
-                                                    hoverEnabled: true
-
-                                                    cursorShape: Qt.PointingHandCursor
-
-                                                    onClicked: {
-                                                        notificationCenter.dismissNotification(notificationCard.modelData);
-                                                    }
+                                                onClicked: {
+                                                    notificationCenter.dismissNotification(row.entry);
                                                 }
                                             }
                                         }
+                                    }
+
+                                    Text {
+                                        visible: text !== ""
+
+                                        Layout.fillWidth: true
+                                        Layout.rightMargin: 4
+
+                                        text: row.summary
+
+                                        color: Colors.text
+
+                                        font.family: Typography.ui
+                                        font.pixelSize: Typography.sm
+                                        font.weight: Typography.demiBold
+
+                                        elide: Text.ElideRight
+                                        maximumLineCount: row.expanded ? 6 : 1
+                                        wrapMode: Text.Wrap
+
+                                        textFormat: Text.PlainText
+                                    }
+
+                                    Text {
+                                        id: bodyText
+
+                                        visible: text !== ""
+
+                                        Layout.fillWidth: true
+                                        Layout.rightMargin: 4
+
+                                        text: row.body
+
+                                        color: Colors.bodyText
+
+                                        font.family: Typography.ui
+                                        font.pixelSize: Typography.xs
+
+                                        elide: Text.ElideRight
+                                        maximumLineCount: row.expanded ? 40 : 3
+                                        wrapMode: Text.Wrap
+
+                                        textFormat: Text.PlainText
                                     }
                                 }
                             }

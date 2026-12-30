@@ -22,8 +22,9 @@ Rectangle {
     // ============================================================
 
     /*
-     * A search result as built by AppLauncher — `entry` is the
-     * DesktopEntry, `subtitle` the caption shown on the right.
+     * A search result as built by AppLauncher — `name` is the title,
+     * `subtitle` the caption shown on the right, and `icon` a path, or
+     * "" to draw `glyph` instead.
      */
     required property var result
 
@@ -31,8 +32,6 @@ Rectangle {
 
     signal activated
     signal hovered
-
-    readonly property var entry: root.result.entry
 
     // ============================================================
     // APPEARANCE
@@ -62,19 +61,35 @@ Rectangle {
             Layout.preferredWidth: 28
             Layout.preferredHeight: 28
 
-            /*
-             * Already resolved to a real path by AppLauncher, which
-             * drops any entry whose icon it could not find.
-             */
+            visible: root.result.icon !== ""
+
+            // Already resolved to a real path by AppLauncher.
             source: root.result.icon
 
             asynchronous: true
         }
 
         Text {
+            visible: root.result.icon === ""
+
+            Layout.preferredWidth: 28
+
+            text: root.result.glyph
+
+            color: root.selected ? Colors.base : Colors.subtext
+
+            font.family: Typography.mono
+            font.pixelSize: 24
+
+            horizontalAlignment: Text.AlignHCenter
+
+            textFormat: Text.PlainText
+        }
+
+        Text {
             Layout.fillWidth: true
 
-            text: root.entry.name
+            text: root.result.name
 
             color: root.selected ? Colors.base : Colors.text
 

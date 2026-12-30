@@ -24,8 +24,12 @@ Item {
     // ============================================================
 
     /*
-     * Full history, newest first. Entries are
-     * { notification, timestamp }.
+     * Full history, newest first. Entries are { notification,
+     * timestamp, read, appName, summary, body }.
+     *
+     * The text is copied because `notification` turns null as soon as
+     * the app that sent it withdraws it, which can be at any moment.
+     * Always read it as `entry.notification?.x`.
      *
      * Kept as a plain array that is reassigned wholesale, because
      * that is what makes QML bindings update reliably.
@@ -38,6 +42,28 @@ Item {
      * dismissed".
      */
     property var popups: []
+
+    property int historyLimit: 100
+
+    // Arrived since the notification center was last open.
+    property int unread: 0
+
+    // Set by the notification center while it is on screen.
+    property bool viewing: false
+
+    onViewingChanged: {
+        if (!root.viewing)
+            return;
+
+        for (const entry of root.notifications)
+            entry.read = true;
+
+        root.countUnread();
+    }
+
+    function countUnread() {
+        root.unread = root.notifications.filter(entry => !entry.read).length;
+    }
 
     property int popupLimit: 4
 
@@ -61,16 +87,29 @@ Item {
 
             const entry = {
                 notification: notification,
-                timestamp: new Date()
+                timestamp: new Date(),
+                read: root.viewing,
+                appName: notification.appName,
+                summary: notification.summary,
+                body: notification.body
             };
 
-            root.notifications = [entry, ...root.notifications];
+            const history = [entry, ...root.notifications];
+
+            root.notifications = history.slice(0, root.historyLimit);
+
+            for (const old of history.slice(root.historyLimit))
+                root.closeNotification(old);
+
+            root.countUnread();
 
             /*
              * Do Not Disturb silences the toast but still files the
-             * notification, so nothing is lost.
+             * notification, so nothing is lost. The shell's own alerts
+             * get through: the timer is the only one, and going off is
+             * what it was set for.
              */
-            if (!Settings.dnd)
+            if (!Settings.dnd || notification.appName === "Quickshell")
                 root.showPopup(entry);
         }
     }
@@ -121,7 +160,7 @@ Item {
              * which destroys the object and leaves this entry holding
              * a slot in the stack with nothing to draw in it.
              */
-            const remaining = root.popups.filter(popup => popup.entry.notification && (popup.expiresAt === 0 || popup.expiresAt > now));
+            const remaining = root.popups.filter(popup => popup.entry.notification?.tracked && (popup.expiresAt === 0 || popup.expiresAt > now));
 
             if (remaining.length !== root.popups.length)
                 root.popups = remaining;
@@ -134,6 +173,12 @@ Item {
     function dismissPopup(popup) {
         if (!popup)
             return;
+
+        // Closed by hand, so it has been seen.
+        popup.entry.read = true;
+
+        root.countUnread();
+
         root.popups = root.popups.filter(current => current !== popup);
     }
 
@@ -145,25 +190,38 @@ Item {
     // DISMISSAL
     // ============================================================
 
+    /*
+     * Checks for the method rather than for null: a withdrawn
+     * notification can still look like an object for a while.
+     */
+    function closeNotification(entry) {
+        if (typeof entry.notification?.dismiss === "function")
+            entry.notification.dismiss();
+    }
+
     function dismissNotification(entry) {
         if (!entry)
             return;
-        entry.notification.dismiss();
 
         root.notifications = root.notifications.filter(current => current !== entry);
 
         root.popups = root.popups.filter(popup => popup.entry !== entry);
+
+        root.countUnread();
+
+        root.closeNotification(entry);
     }
 
     function clearAll() {
-        const current = root.notifications;
-
-        for (let i = 0; i < current.length; i++) {
-            current[i].notification.dismiss();
-        }
+        const cleared = root.notifications;
 
         root.notifications = [];
         root.popups = [];
+
+        root.countUnread();
+
+        for (const entry of cleared)
+            root.closeNotification(entry);
     }
 
     // ============================================================

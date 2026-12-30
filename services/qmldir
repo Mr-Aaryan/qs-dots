@@ -3,3 +3,6 @@ depends Quickshell.Services.Notifications
 singleton Notifications 1.0 Notifications.qml
 singleton DayTracker 1.0 DayTracker.qml
 singleton Wifi 1.0 Wifi.qml
+singleton Storage 1.0 Storage.qml
+singleton Countdown 1.0 Countdown.qml
+singleton Recorder 1.0 Recorder.qml

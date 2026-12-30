@@ -119,8 +119,12 @@ PanelWindow {
 
     property int currentDuration: hideDelay
 
-    function reveal(duration) {
-        if (!osd.armed || Settings.osdMuted)
+    /*
+     * `urgent` shows even while popups are muted. Only for what costs
+     * unsaved work when missed.
+     */
+    function reveal(duration, urgent) {
+        if (!osd.armed || (Settings.osdMuted && !urgent))
             return;
         osd.currentDuration = duration === undefined ? osd.hideDelay : duration;
 
@@ -183,6 +187,9 @@ PanelWindow {
     }
 
     function showVolume() {
+        if (Settings.osdMuted)
+            return;
+
         const audio = osd.sink?.audio ?? null;
 
         if (!audio)
@@ -208,6 +215,9 @@ PanelWindow {
     }
 
     function showBrightness(fraction) {
+        if (Settings.osdMuted)
+            return;
+
         osd.kind = "brightness";
         osd.label = "";
         osd.value = fraction;
@@ -229,6 +239,9 @@ PanelWindow {
     }
 
     function showKeyboard(fraction) {
+        if (Settings.osdMuted)
+            return;
+
         osd.kind = "keyboard";
 
         /*
@@ -256,6 +269,28 @@ PanelWindow {
      * transition apart from an unrelated property update.
      */
     property int lastBatteryState: UPowerDeviceState.Unknown
+
+    // The last state that was shown, or known from startup.
+    property int announcedBatteryState: UPowerDeviceState.Unknown
+
+    /*
+     * A loose charger connects and drops over and over. The first
+     * change is shown straight away; any that follow within a minute
+     * of the last are held back until it has stayed put for a while,
+     * and then only shown if it ended up somewhere new.
+     */
+    property real batteryChangedAt: 0
+
+    Timer {
+        id: batterySettle
+
+        interval: 30000
+
+        onTriggered: {
+            if (osd.lastBatteryState !== osd.announcedBatteryState)
+                osd.announceBattery();
+        }
+    }
 
     /*
      * Which low-battery warning has already been shown, so a
@@ -301,6 +336,7 @@ PanelWindow {
             osd.batteryPrimed = true;
 
             osd.lastBatteryState = battery.state;
+            osd.announcedBatteryState = battery.state;
 
             /*
              * Booting into "Charging" is not news, but booting into
@@ -334,6 +370,30 @@ PanelWindow {
         if (state === osd.lastBatteryState)
             return;
         osd.lastBatteryState = state;
+
+        const now = Date.now();
+        const flapping = now - osd.batteryChangedAt < 60000;
+
+        osd.batteryChangedAt = now;
+
+        if (flapping) {
+            batterySettle.restart();
+
+            // Low and critical still get their one warning.
+            osd.checkBatteryLevel();
+
+            return;
+        }
+
+        batterySettle.stop();
+
+        osd.announceBattery();
+    }
+
+    function announceBattery() {
+        const state = osd.lastBatteryState;
+
+        osd.announcedBatteryState = state;
 
         osd.syncBattery();
 
@@ -377,7 +437,7 @@ PanelWindow {
         if (state === UPowerDeviceState.Empty) {
             osd.label = "Battery empty";
 
-            osd.reveal(4500);
+            osd.reveal(4500, true);
         }
     }
 
@@ -400,15 +460,20 @@ PanelWindow {
 
         const draining = battery.state === UPowerDeviceState.Discharging;
 
-        /*
-         * Charging, or recovered well clear of the threshold —
-         * re-arm the warnings.
-         */
-        if (!draining || level > osd.lowThreshold + 5) {
+        // Recovered well clear of the threshold — re-arm the warnings.
+        if (level > osd.lowThreshold + 5) {
             osd.warnedLevel = 0;
 
             return;
         }
+
+        /*
+         * Charging re-arms them too, but only once it is announced: a
+         * charger that keeps dropping would otherwise repeat the
+         * warning every time.
+         */
+        if (!draining)
+            return;
 
         if (level <= osd.criticalThreshold && osd.warnedLevel !== osd.criticalThreshold) {
             osd.warnedLevel = osd.criticalThreshold;
@@ -417,7 +482,7 @@ PanelWindow {
 
             osd.label = "Battery critical";
 
-            osd.reveal(4500);
+            osd.reveal(4500, true);
 
             return;
         }

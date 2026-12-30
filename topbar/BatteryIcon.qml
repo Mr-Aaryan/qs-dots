@@ -30,6 +30,18 @@ Item {
 
     readonly property var steps: ["󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
 
+    // "2h 10m", or "" while UPower has no estimate yet.
+    function duration(seconds) {
+        const minutes = Math.round(seconds / 60);
+
+        if (!(minutes > 0))
+            return "";
+
+        const hours = Math.floor(minutes / 60);
+
+        return hours > 0 ? hours + "h " + minutes % 60 + "m" : minutes + "m";
+    }
+
     readonly property string tooltipLabel: {
         if (!root.active)
             return "";
@@ -37,10 +49,15 @@ Item {
         if (root.state === UPowerDeviceState.FullyCharged)
             return "Battery • Full";
 
-        if (root.state === UPowerDeviceState.Charging)
-            return "Charging • " + root.level + "%";
+        if (root.state === UPowerDeviceState.Charging) {
+            const toFull = root.duration(root.battery.timeToFull);
 
-        return "Battery • " + root.level + "%";
+            return "Charging • " + root.level + "%" + (toFull !== "" ? " • " + toFull + " to full" : "");
+        }
+
+        const toEmpty = root.duration(root.battery.timeToEmpty);
+
+        return "Battery • " + root.level + "%" + (toEmpty !== "" ? " • " + toEmpty + " left" : "");
     }
 
     width: 24

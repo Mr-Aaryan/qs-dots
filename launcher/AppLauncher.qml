@@ -4,9 +4,12 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 
 import "../theme"
+import "../services"
+import "calculator.js" as Calculator
 import "."
 
 /*
@@ -105,16 +108,10 @@ PanelWindow {
      * The entries worth offering, resolved once rather than on every
      * keystroke — the icon lookups below hit the icon theme on disk.
      *
-     * A resolvable icon is what separates real applications from the
-     * entries shipped alongside libraries and CLI tools (hwloc's
-     * lstopo, the Avahi browsers, nm-connection-editor). Those name an
-     * icon no installed theme provides, so they can only ever render
-     * as a blank square, and they are not what anyone is searching
-     * for.
-     *
-     * The icon is carried alongside the entry rather than looked up
-     * again in the row, so what is filtered and what is drawn cannot
-     * disagree.
+     * An entry whose icon no installed theme provides is usually one
+     * shipped alongside a library or CLI tool (hwloc's lstopo, the
+     * Avahi browsers), but now and then a real application. Those are
+     * kept, ranked below everything else, and drawn with a stand-in.
      */
     readonly property var launchable: {
         const entries = DesktopEntries.applications.values;
@@ -128,9 +125,6 @@ PanelWindow {
                 continue;
 
             const icon = spotlight.resolveIcon(entry);
-
-            if (icon === "")
-                continue;
 
             usable.push({
                 entry: entry,
@@ -160,8 +154,7 @@ PanelWindow {
      * to carry — nemo asking for "system-file-manager" under Adwaita —
      * still usually ships an icon under its own id.
      *
-     * Returns "" when nothing resolves, which is also the signal to
-     * drop the entry.
+     * Returns "" when nothing resolves.
      */
     function resolveIcon(entry) {
         // The trailing `true` makes iconPath return "" for a miss.
@@ -173,6 +166,58 @@ PanelWindow {
         }
 
         return Quickshell.iconPath(entry.id, true);
+    }
+
+    // ============================================================
+    // USAGE
+    //
+    // Per desktop id, how much an app is used: one point a launch,
+    // halving every 30 days, so habits count and old ones fade.
+    // ============================================================
+
+    property var usage: ({})
+
+    FileView {
+        id: usageFile
+
+        path: Storage.dir + "/launcher.json"
+
+        // Absent until the first launch.
+        printErrors: false
+
+        onLoaded: {
+            try {
+                spotlight.usage = JSON.parse(usageFile.text());
+            } catch (error) {
+                spotlight.usage = {};
+            }
+        }
+
+        Component.onCompleted: usageFile.reload()
+    }
+
+    function usagePoints(id) {
+        const used = spotlight.usage[id];
+
+        if (!used)
+            return 0;
+
+        const days = (Date.now() - used.last) / 86400000;
+
+        return used.points * Math.pow(0.5, days / 30);
+    }
+
+    function recordUse(id) {
+        const usage = Object.assign({}, spotlight.usage);
+
+        usage[id] = {
+            points: spotlight.usagePoints(id) + 1,
+            last: Date.now()
+        };
+
+        spotlight.usage = usage;
+
+        usageFile.setText(JSON.stringify(usage));
     }
 
     function search(text) {
@@ -188,14 +233,25 @@ PanelWindow {
         for (let i = 0; i < candidates.length; i++) {
             const candidate = candidates[i];
 
-            const score = spotlight.score(candidate.haystack, needle);
+            let score = spotlight.score(candidate.haystack, needle);
 
             if (score <= 0)
                 continue;
 
+            /*
+             * Enough to win over a slightly better match on the name,
+             * never enough to bury an exact one.
+             */
+            score += Math.min(150, 50 * Math.log2(1 + spotlight.usagePoints(candidate.entry.id)));
+
+            if (candidate.icon === "")
+                score -= 1000;
+
             matches.push({
                 entry: candidate.entry,
+                name: candidate.entry.name,
                 icon: candidate.icon,
+                glyph: "󰘔",
                 score: score,
                 subtitle: candidate.subtitle
             });
@@ -205,14 +261,28 @@ PanelWindow {
             if (b.score !== a.score)
                 return b.score - a.score;
 
-            return a.entry.name.localeCompare(b.entry.name);
+            return a.name.localeCompare(b.name);
         });
 
         /*
          * Past a couple of dozen the tail is noise, and the list is
          * only ever eight rows tall.
          */
-        return matches.slice(0, 24);
+        const results = matches.slice(0, 24);
+
+        const answer = Calculator.evaluate(text);
+
+        if (answer !== "")
+            results.unshift({
+                entry: null,
+                name: "= " + answer,
+                answer: answer,
+                icon: "",
+                glyph: "󰃬",
+                subtitle: "Enter to copy"
+            });
+
+        return results;
     }
 
     /*
@@ -294,13 +364,25 @@ PanelWindow {
         spotlight.selectedIndex = (spotlight.selectedIndex + delta + count) % count;
     }
 
+    Process {
+        id: copyProcess
+    }
+
     function activate(index) {
         const result = spotlight.results[index];
 
         if (!result)
             return;
 
-        result.entry.execute();
+        if (result.entry) {
+            spotlight.recordUse(result.entry.id);
+
+            result.entry.execute();
+        } else {
+            copyProcess.command = ["wl-copy", "--", result.answer];
+
+            copyProcess.running = true;
+        }
 
         spotlight.close();
     }

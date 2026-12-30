@@ -524,6 +524,12 @@ Item {
             Wifi.scanLater(500);
     }
 
+    // Back from a single network to the list.
+    function showList() {
+        networkCenter.detailView = false;
+        networkCenter.errorMessage = "";
+    }
+
     function close() {
         networkCenter.opened = false;
     }
@@ -1191,48 +1197,10 @@ Item {
                         model: Wifi.networks
 
                         /*
-                         * `displaced` also restores opacity: a row
-                         * pushed aside mid-fade would otherwise stay
-                         * half transparent.
+                         * No add or move transitions: networks come and
+                         * go in bursts, and a row whose animation is
+                         * interrupted is left drawn over another one.
                          */
-                        add: Transition {
-                            NumberAnimation {
-                                property: "opacity"
-
-                                from: 0
-                                to: 1
-
-                                duration: 160
-                            }
-                        }
-
-                        move: Transition {
-                            NumberAnimation {
-                                property: "y"
-
-                                duration: 180
-
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-
-                        displaced: Transition {
-                            NumberAnimation {
-                                property: "y"
-
-                                duration: 180
-
-                                easing.type: Easing.OutCubic
-                            }
-
-                            NumberAnimation {
-                                property: "opacity"
-
-                                to: 1
-
-                                duration: 160
-                            }
-                        }
 
                         delegate: Rectangle {
                             id: networkDelegate
@@ -1721,8 +1689,7 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
 
                                 onClicked: {
-                                    networkCenter.detailView = false;
-                                    networkCenter.errorMessage = "";
+                                    networkCenter.showList();
                                 }
                             }
                         }

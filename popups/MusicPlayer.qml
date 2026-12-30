@@ -219,6 +219,10 @@ Item {
 
                 fillMode: Image.PreserveAspectCrop
 
+                // Shown at 64px; covers often arrive at 600 or more.
+                sourceSize.width: 160
+                sourceSize.height: 160
+
                 asynchronous: true
                 cache: true
 

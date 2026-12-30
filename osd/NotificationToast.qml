@@ -19,7 +19,7 @@ PanelWindow {
     property int barHeight: 28
 
     // Must match TopBar.topGap — the toasts are a separate window.
-    property int topGap: 6
+    property int topGap: 2
 
     readonly property int toastWidth: 360
 

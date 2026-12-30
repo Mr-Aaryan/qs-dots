@@ -7,6 +7,15 @@ import "../theme"
 Rectangle {
     id: root
 
+    /*
+     * Right click on an icon. The bar owns the menu, since it has to
+     * draw outside this strip and close along with the other popups.
+     */
+    signal menuRequested(var menu, Item icon)
+
+    // Left click on an icon.
+    signal activated
+
     property int itemSize: 18
     property int horizontalPadding: 8
     property int itemSpacing: 10
@@ -47,29 +56,6 @@ Rectangle {
                     source: trayItem.modelData.icon
                 }
 
-                /*
-                 * The item's own context menu, served over DBusMenu by
-                 * the application.
-                 *
-                 * This used to call modelData.display(trayItem, ...),
-                 * which silently did nothing: that method's first
-                 * argument is a *window*, and a Rectangle is not one.
-                 * QsMenuAnchor takes the item directly and is the
-                 * supported way to place one of these.
-                 */
-                QsMenuAnchor {
-                    id: trayMenu
-
-                    menu: trayItem.modelData.menu
-
-                    anchor.item: trayItem
-
-                    // Hang it off the bottom edge, aligned to the icon.
-                    anchor.edges: Edges.Bottom
-
-                    anchor.gravity: Edges.Bottom
-                }
-
                 MouseArea {
                     anchors.fill: parent
 
@@ -80,6 +66,8 @@ Rectangle {
 
                     onClicked: function (mouse) {
                         if (mouse.button === Qt.LeftButton) {
+                            root.activated();
+
                             trayItem.modelData.activate();
 
                             return;
@@ -88,14 +76,7 @@ Rectangle {
                         if (!trayItem.modelData.hasMenu)
                             return;
 
-                        /*
-                         * Right-clicking the same icon again dismisses
-                         * a menu that is already up.
-                         */
-                        if (trayMenu.visible)
-                            trayMenu.close();
-                        else
-                            trayMenu.open();
+                        root.menuRequested(trayItem.modelData.menu, trayItem);
                     }
                 }
             }
