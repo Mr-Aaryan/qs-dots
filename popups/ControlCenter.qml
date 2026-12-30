@@ -9,6 +9,7 @@ import Quickshell.Services.Pipewire
 
 import "../theme"
 import "../settings"
+import "../services"
 import "../osd"
 import "../shared/components"
 
@@ -33,81 +34,6 @@ Item {
 
     width: panelWidth
     height: panelHeight
-
-    // ============================================================
-    // WI-FI
-    // ============================================================
-
-    property bool wifiEnabled: false
-
-    Process {
-        id: wifiStateProcess
-
-        command: ["nmcli", "-t", "-f", "WIFI", "radio"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                controlCenter.wifiEnabled = this.text.trim().toLowerCase() === "enabled";
-            }
-        }
-    }
-
-    Process {
-        id: wifiToggleProcess
-
-        onRunningChanged: if (!running) {
-            controlCenter.refreshWifi();
-        }
-    }
-
-    /*
-     * The SSID currently joined, for the tile's second line. Only
-     * the name is needed here — the signal strength and device are
-     * the network center's business.
-     */
-    property string wifiSsid: ""
-
-    Process {
-        id: wifiSsidProcess
-
-        command: ["nmcli", "-t", "-f", "ACTIVE,SSID", "device", "wifi"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                controlCenter.wifiSsid = "";
-
-                const lines = this.text.trim().split("\n");
-
-                for (let i = 0; i < lines.length; i++) {
-                    if (!lines[i])
-                        continue;
-                    const parts = lines[i].split(":");
-
-                    if (parts.length < 2)
-                        continue;
-                    if (parts[0] === "yes") {
-                        controlCenter.wifiSsid = parts[1];
-
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    function refreshWifi() {
-        wifiStateProcess.running = false;
-        wifiStateProcess.running = true;
-
-        wifiSsidProcess.running = false;
-        wifiSsidProcess.running = true;
-    }
-
-    function toggleWifi() {
-        wifiToggleProcess.command = ["nmcli", "radio", "wifi", controlCenter.wifiEnabled ? "off" : "on"];
-
-        wifiToggleProcess.running = true;
-    }
 
     // ============================================================
     // BLUETOOTH
@@ -180,54 +106,95 @@ Item {
     // BRIGHTNESS
     // ============================================================
 
+    readonly property string backlightDevice: "intel_backlight"
+
     property real brightness: 0
 
-    BacklightSource {
-        path: "/sys/class/backlight/intel_backlight"
+    // What the hardware last reported.
+    property real reportedBrightness: 0
 
+    // Where the slider wants to be, or -1 once that has been sent.
+    property real pendingBrightness: -1
+
+    BacklightSource {
+        id: backlight
+
+        path: "/sys/class/backlight/" + controlCenter.backlightDevice
+
+        /*
+         * Reports lag the slider slightly. Following one mid-drag, or
+         * just after letting go, would pull the knob backwards.
+         */
         onUpdated: function (fraction) {
-            if (!brightnessSlider.dragging)
+            controlCenter.reportedBrightness = fraction;
+
+            if (!brightnessSlider.dragging && !brightnessSettle.running)
                 controlCenter.brightness = fraction;
         }
     }
 
     Process {
         id: brightnessProcess
+
+        onRunningChanged: if (!running)
+            controlCenter.applyBrightness()
     }
 
     /*
-     * brightnessctl spawns a process per call, so dragging is
-     * throttled rather than fired on every pixel of movement.
+     * brightnessctl spawns a process per call, so this caps how often
+     * that happens. The screen still follows the drag as it moves;
+     * positions passed over in between are skipped, and the last one
+     * is always applied.
      */
     Timer {
-        id: brightnessApplyTimer
+        id: brightnessThrottle
 
-        interval: 60
-        repeat: false
+        interval: 30
+
+        onTriggered: controlCenter.applyBrightness()
+    }
+
+    // Back to following the hardware once the slider has gone quiet.
+    Timer {
+        id: brightnessSettle
+
+        interval: 300
 
         onTriggered: {
-            if (brightnessProcess.running) {
-                brightnessApplyTimer.restart();
-
-                return;
-            }
-
-            /*
-             * Never all the way to zero — that reads as a broken
-             * screen rather than a dim one.
-             */
-            const percent = Math.max(1, Math.round(controlCenter.brightness * 100));
-
-            brightnessProcess.command = ["brightnessctl", "-q", "set", percent + "%"];
-
-            brightnessProcess.running = true;
+            if (!brightnessSlider.dragging)
+                controlCenter.brightness = controlCenter.reportedBrightness;
         }
+    }
+
+    function applyBrightness() {
+        if (controlCenter.pendingBrightness < 0 || brightnessProcess.running || brightnessThrottle.running)
+            return;
+
+        /*
+         * Raw device units rather than whole percents, for finer
+         * steps. Never all the way to zero — that reads as a broken
+         * screen rather than a dim one.
+         */
+        const max = backlight.maxValue;
+
+        const raw = Math.max(Math.ceil(max / 100), Math.round(controlCenter.pendingBrightness * max));
+
+        controlCenter.pendingBrightness = -1;
+
+        brightnessProcess.command = ["brightnessctl", "-q", "-d", controlCenter.backlightDevice, "set", String(raw)];
+
+        brightnessProcess.running = true;
+
+        brightnessThrottle.restart();
     }
 
     function setBrightness(value) {
         controlCenter.brightness = value;
+        controlCenter.pendingBrightness = value;
 
-        brightnessApplyTimer.restart();
+        brightnessSettle.restart();
+
+        controlCenter.applyBrightness();
     }
 
     // ============================================================
@@ -292,10 +259,30 @@ Item {
         return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
     }
 
-    function startTimer(minutes) {
-        controlCenter.timerRemaining = minutes * 60;
+    function startTimer(seconds) {
+        if (seconds <= 0)
+            return;
+
+        controlCenter.timerRemaining = seconds;
 
         controlCenter.timerPickerOpen = false;
+    }
+
+    // "15" is minutes, "1:30" is minutes and seconds.
+    function parseTimer(text) {
+        const parts = text.split(":");
+
+        return Number(parts[0]) * 60 + Number(parts[1] ?? 0);
+    }
+
+    onTimerPickerOpenChanged: {
+        customTimer.text = "";
+
+        // After the picker has become visible, or focus is refused.
+        if (controlCenter.timerPickerOpen)
+            Qt.callLater(customTimer.forceActiveFocus);
+        else
+            customTimer.focus = false;
     }
 
     function pressTimer() {
@@ -343,7 +330,7 @@ Item {
 
     function toggleActive(key) {
         if (key === "wifi")
-            return controlCenter.wifiEnabled;
+            return Wifi.wifiEnabled;
 
         if (key === "bluetooth")
             return controlCenter.btEnabled;
@@ -383,7 +370,7 @@ Item {
      */
     function toggleSubtitle(key) {
         if (key === "wifi")
-            return controlCenter.wifiEnabled ? controlCenter.wifiSsid : "";
+            return Wifi.wifiEnabled ? Wifi.connectedSsid : "";
 
         if (key === "bluetooth")
             return controlCenter.btEnabled ? controlCenter.btConnectedName : "";
@@ -393,7 +380,7 @@ Item {
 
     function pressToggle(key) {
         if (key === "wifi") {
-            controlCenter.toggleWifi();
+            Wifi.toggle();
 
             return;
         }
@@ -429,8 +416,8 @@ Item {
             icon: "󰍬"
         },
         {
-            key: "placeholder1",
-            icon: "󰇘"
+            key: "popups",
+            icon: "󰍹"
         },
         {
             key: "placeholder2",
@@ -441,6 +428,9 @@ Item {
     function circleIcon(key) {
         if (key === "mic")
             return controlCenter.micMuted ? "󰍭" : "󰍬";
+
+        if (key === "popups" && Settings.osdMuted)
+            return "󰶐";
 
         for (let i = 0; i < controlCenter.circles.length; i++) {
             if (controlCenter.circles[i].key === key)
@@ -457,11 +447,24 @@ Item {
         if (key === "mic")
             return controlCenter.micMuted;
 
+        if (key === "popups")
+            return Settings.osdMuted;
+
         return false;
     }
 
     function circleEnabled(key) {
-        return key === "caffeine" || key === "mic";
+        return key === "caffeine" || key === "mic" || key === "popups";
+    }
+
+    function circleTip(key) {
+        if (key === "caffeine")
+            return controlCenter.caffeine ? "Staying awake" : "Keep awake";
+
+        if (key === "mic")
+            return controlCenter.micMuted ? "Microphone muted" : "Microphone on";
+
+        return Settings.osdMuted ? "Screen popups off" : "Screen popups on";
     }
 
     function pressCircle(key) {
@@ -471,8 +474,17 @@ Item {
             return;
         }
 
-        if (key === "mic")
+        if (key === "mic") {
             controlCenter.toggleMic();
+
+            return;
+        }
+
+        if (key === "popups") {
+            Settings.osdMuted = !Settings.osdMuted;
+
+            Settings.save();
+        }
     }
 
     // ============================================================
@@ -565,8 +577,6 @@ Item {
         controlCenter.timerPickerOpen = false;
         controlCenter.wallpaperPickerOpen = false;
 
-        controlCenter.refreshWifi();
-
         if (controlCenter.sinkAudio)
             controlCenter.volume = controlCenter.sinkAudio.volume;
 
@@ -585,10 +595,6 @@ Item {
             close();
         else
             open();
-    }
-
-    Component.onCompleted: {
-        refreshWifi();
     }
 
     // ============================================================
@@ -902,6 +908,9 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 66
 
+                        // Lets the tooltips paint over the tiles below.
+                        z: 1
+
                         radius: 16
 
                         color: Colors.surface
@@ -975,6 +984,12 @@ Item {
                                             onClicked: {
                                                 controlCenter.pressCircle(circleSlot.modelData.key);
                                             }
+                                        }
+
+                                        Tooltip {
+                                            label: controlCenter.circleTip(circleSlot.modelData.key)
+
+                                            active: circleMouse.containsMouse
                                         }
                                     }
                                 }
@@ -1271,6 +1286,13 @@ Item {
                         }
                     }
 
+                    // Keeps clicks between the buttons off the tiles underneath.
+                    MouseArea {
+                        anchors.fill: parent
+
+                        hoverEnabled: true
+                    }
+
                     ColumnLayout {
                         anchors.centerIn: parent
 
@@ -1341,7 +1363,122 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
 
                                     onClicked: {
-                                        controlCenter.startTimer(presetTile.modelData);
+                                        controlCenter.startTimer(presetTile.modelData * 60);
+                                    }
+                                }
+                            }
+                        }
+
+                        // -----------------------------------------
+                        // CUSTOM
+                        // -----------------------------------------
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40
+
+                            radius: 10
+
+                            color: Colors.surface
+
+                            border.width: customTimer.activeFocus ? 1 : 0
+                            border.color: Colors.accent
+
+                            RowLayout {
+                                anchors.fill: parent
+
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 6
+
+                                spacing: 8
+
+                                TextInput {
+                                    id: customTimer
+
+                                    readonly property int seconds: controlCenter.parseTimer(customTimer.text)
+
+                                    Layout.fillWidth: true
+
+                                    color: Colors.text
+                                    selectionColor: Colors.accent
+
+                                    font.family: Typography.ui
+
+                                    font.pixelSize: Typography.sm
+
+                                    clip: true
+
+                                    validator: RegularExpressionValidator {
+                                        regularExpression: /^\d{0,3}(:([0-5]\d?)?)?$/
+                                    }
+
+                                    onAccepted: controlCenter.startTimer(customTimer.seconds)
+
+                                    Keys.onEscapePressed: controlCenter.timerPickerOpen = false
+
+                                    Text {
+                                        visible: customTimer.text === ""
+
+                                        text: "Custom: 15 or 1:30"
+
+                                        color: Colors.subtext
+
+                                        font: customTimer.font
+
+                                        textFormat: Text.PlainText
+                                    }
+                                }
+
+                                Text {
+                                    visible: customTimer.text !== ""
+
+                                    text: customTimer.text.indexOf(":") === -1 ? "min" : "min:sec"
+
+                                    color: Colors.subtext
+
+                                    font.family: Typography.ui
+
+                                    font.pixelSize: Typography.xs
+
+                                    textFormat: Text.PlainText
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: 52
+                                    Layout.preferredHeight: 28
+
+                                    radius: 7
+
+                                    color: Colors.accent
+
+                                    opacity: customTimer.seconds > 0 ? (customStartMouse.containsMouse ? 0.85 : 1) : 0.35
+
+                                    Text {
+                                        anchors.centerIn: parent
+
+                                        text: "Start"
+
+                                        color: Colors.base
+
+                                        font.family: Typography.ui
+
+                                        font.pixelSize: Typography.xs
+
+                                        textFormat: Text.PlainText
+                                    }
+
+                                    MouseArea {
+                                        id: customStartMouse
+
+                                        anchors.fill: parent
+
+                                        hoverEnabled: true
+
+                                        enabled: customTimer.seconds > 0
+
+                                        cursorShape: Qt.PointingHandCursor
+
+                                        onClicked: controlCenter.startTimer(customTimer.seconds)
                                     }
                                 }
                             }

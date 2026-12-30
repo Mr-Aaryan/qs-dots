@@ -7,6 +7,7 @@ import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 
 import "../theme"
+import "../settings"
 
 PanelWindow {
     id: osd
@@ -119,13 +120,30 @@ PanelWindow {
     property int currentDuration: hideDelay
 
     function reveal(duration) {
-        if (!osd.armed)
+        if (!osd.armed || Settings.osdMuted)
             return;
         osd.currentDuration = duration === undefined ? osd.hideDelay : duration;
 
         osd.revealed = true;
 
         hideTimer.restart();
+    }
+
+    Connections {
+        target: Settings
+
+        function onOsdMutedChanged() {
+            if (Settings.osdMuted) {
+                osd.revealed = false;
+
+                return;
+            }
+
+            // A low warning swallowed while muted is still worth showing.
+            osd.warnedLevel = 0;
+
+            osd.checkBatteryLevel();
+        }
     }
 
     Timer {

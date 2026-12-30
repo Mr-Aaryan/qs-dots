@@ -16,6 +16,12 @@ Io.FileView {
      */
     property bool dnd: false
 
+    /*
+     * Silences the on-screen popups for volume, brightness and
+     * battery. Notifications are Do Not Disturb's business.
+     */
+    property bool osdMuted: false
+
     readonly property string settingsFile: Quickshell.env("HOME") + "/.config/quickshell/settings.json"
 
     path: root.settingsFile
@@ -27,6 +33,7 @@ Io.FileView {
         root.userName = settings.userName ?? root.userName;
         root.profileImage = settings.profileImage ?? root.profileImage;
         root.dnd = settings.dnd ?? root.dnd;
+        root.osdMuted = settings.osdMuted ?? root.osdMuted;
 
         console.log("Settings loaded");
         console.log("Username:", root.userName);
@@ -39,7 +46,8 @@ Io.FileView {
         root.setText(JSON.stringify({
             userName: root.userName,
             profileImage: root.profileImage,
-            dnd: root.dnd
+            dnd: root.dnd,
+            osdMuted: root.osdMuted
         }, null, 4));
     }
 

@@ -8,6 +8,7 @@ import Quickshell.Io
 import Quickshell.Bluetooth
 
 import "../theme"
+import "../services"
 
 Item {
     id: networkCenter
@@ -49,31 +50,10 @@ Item {
     // STATE
     // ============================================================
 
-    property bool wifiEnabled: false
-    property bool scanning: false
-    property bool loading: true
+    readonly property bool wifiEnabled: Wifi.wifiEnabled
 
-    property string connectedSsid: ""
-    property string connectedDevice: ""
-    property int connectedSignal: 0
-
-    /*
-     * Final merged network list.
-     *
-     * Every item has:
-     *
-     * ssid
-     * signal
-     * security
-     * secured
-     * connected
-     * saved
-     * visible
-     */
-    property var networks: []
-
-    property var scannedNetworks: []
-    property var savedNetworks: []
+    readonly property string connectedSsid: Wifi.connectedSsid
+    readonly property int connectedSignal: Wifi.connectedSignal
 
     // ============================================================
     // DETAIL VIEW
@@ -87,316 +67,6 @@ Item {
 
     property string errorMessage: ""
     property bool connecting: false
-
-    // ============================================================
-    // WIFI STATE
-    // ============================================================
-
-    Process {
-        id: wifiStateProcess
-
-        command: ["nmcli", "-t", "-f", "WIFI", "radio"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const value = this.text.trim().toLowerCase();
-
-                networkCenter.wifiEnabled = value === "enabled";
-            }
-        }
-    }
-
-    // ============================================================
-    // CURRENT CONNECTION
-    // ============================================================
-
-    Process {
-        id: activeConnectionProcess
-
-        command: ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,DEVICE", "device", "wifi"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                networkCenter.connectedSsid = "";
-                networkCenter.connectedSignal = 0;
-                networkCenter.connectedDevice = "";
-
-                const lines = this.text.trim().split("\n");
-
-                for (let i = 0; i < lines.length; i++) {
-                    if (!lines[i])
-                        continue;
-                    const parts = lines[i].split(":");
-
-                    if (parts.length < 4)
-                        continue;
-                    if (parts[0] === "yes") {
-                        networkCenter.connectedSsid = parts[1];
-                        networkCenter.connectedSignal = Number(parts[2]);
-                        networkCenter.connectedDevice = parts[3];
-                        break;
-                    }
-                }
-
-                networkCenter.mergeNetworks();
-            }
-        }
-    }
-
-    // ============================================================
-    // SCANNED WIFI NETWORKS
-    // ============================================================
-
-    Process {
-        id: wifiListProcess
-
-        command: ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const result = [];
-                const lines = this.text.trim().split("\n");
-
-                for (let i = 0; i < lines.length; i++) {
-                    const line = lines[i];
-
-                    if (!line)
-                        continue;
-                    const parts = line.split(":");
-
-                    if (parts.length < 4)
-                        continue;
-                    const inUse = parts[0] === "*";
-                    const ssid = parts[1];
-                    const signal = Number(parts[2]);
-                    const security = parts[3];
-
-                    if (ssid === "")
-                        continue;
-                    result.push({
-                        ssid: ssid,
-                        signal: signal,
-                        security: security,
-                        secured: security !== "" && security !== "--",
-                        connected: inUse,
-                        visible: true
-                    });
-                }
-
-                networkCenter.scannedNetworks = result;
-
-                networkCenter.mergeNetworks();
-
-                networkCenter.loading = false;
-                networkCenter.scanning = false;
-            }
-        }
-    }
-
-    // ============================================================
-    // SAVED NETWORKS
-    // ============================================================
-
-    Process {
-        id: savedNetworksProcess
-
-        command: ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"]
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const result = [];
-                const lines = this.text.trim().split("\n");
-
-                for (let i = 0; i < lines.length; i++) {
-                    const line = lines[i];
-
-                    if (!line)
-                        continue;
-                    const separatorIndex = line.lastIndexOf(":");
-
-                    if (separatorIndex === -1)
-                        continue;
-                    const name = line.substring(0, separatorIndex);
-
-                    const type = line.substring(separatorIndex + 1);
-
-                    /*
-                     * Only Wi-Fi profiles.
-                     */
-                    if (type === "802-11-wireless" || type === "wifi") {
-                        if (name !== "")
-                            result.push(name);
-                    }
-                }
-
-                networkCenter.savedNetworks = result;
-
-                networkCenter.mergeNetworks();
-            }
-        }
-    }
-
-    // ============================================================
-    // MERGE SCANNED + SAVED NETWORKS
-    // ============================================================
-
-    function mergeNetworks() {
-        const merged = [];
-        const seen = {};
-
-        /*
-         * First add scanned networks.
-         */
-        for (let i = 0; i < networkCenter.scannedNetworks.length; i++) {
-            const scanned = networkCenter.scannedNetworks[i];
-
-            /*
-             * Never show the currently connected
-             * network in Available Networks.
-             */
-            if (scanned.ssid === networkCenter.connectedSsid) {
-                continue;
-            }
-
-            if (seen[scanned.ssid])
-                continue;
-            seen[scanned.ssid] = true;
-
-            merged.push({
-                ssid: scanned.ssid,
-                signal: scanned.signal,
-                security: scanned.security,
-                secured: scanned.secured,
-                connected: false,
-                saved: networkCenter.isSaved(scanned.ssid),
-                visible: true
-            });
-        }
-
-        /*
-         * Then add saved networks which aren't
-         * currently visible.
-         */
-        for (let i = 0; i < networkCenter.savedNetworks.length; i++) {
-            const ssid = networkCenter.savedNetworks[i];
-
-            /*
-             * Don't show connected network again.
-             */
-            if (ssid === networkCenter.connectedSsid) {
-                continue;
-            }
-
-            /*
-             * Already added from the scan.
-             */
-            if (seen[ssid])
-                continue;
-            seen[ssid] = true;
-
-            merged.push({
-                ssid: ssid,
-                signal: 0,
-                security: "saved",
-                secured: true,
-                connected: false,
-                saved: true,
-                visible: false
-            });
-        }
-
-        /*
-         * Strongest signal first.
-         * Saved networks that aren't currently visible
-         * go to the bottom.
-         */
-        merged.sort(function (a, b) {
-            if (!a.visible && b.visible)
-                return 1;
-
-            if (a.visible && !b.visible)
-                return -1;
-
-            return b.signal - a.signal;
-        });
-
-        networkCenter.networks = merged;
-    }
-
-    function isSaved(ssid) {
-        for (let i = 0; i < networkCenter.savedNetworks.length; i++) {
-            if (networkCenter.savedNetworks[i] === ssid) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // ============================================================
-    // REFRESH
-    // ============================================================
-
-    function refresh() {
-        networkCenter.loading = true;
-
-        wifiStateProcess.running = false;
-        wifiStateProcess.running = true;
-
-        activeConnectionProcess.running = false;
-        activeConnectionProcess.running = true;
-
-        savedNetworksProcess.running = false;
-        savedNetworksProcess.running = true;
-
-        wifiListProcess.running = false;
-        wifiListProcess.running = true;
-    }
-
-    // ============================================================
-    // SCAN
-    // ============================================================
-
-    Process {
-        id: scanProcess
-
-        command: ["nmcli", "device", "wifi", "rescan"]
-
-        onRunningChanged: if (!running) {
-            networkCenter.scanning = false;
-
-            networkCenter.refresh();
-        }
-    }
-
-    function scan() {
-        if (networkCenter.scanning || !networkCenter.wifiEnabled) {
-            return;
-        }
-
-        networkCenter.scanning = true;
-        scanProcess.running = true;
-    }
-
-    // ============================================================
-    // WIFI TOGGLE
-    // ============================================================
-
-    Process {
-        id: wifiToggleProcess
-
-        onRunningChanged: if (!running) {
-            networkCenter.refresh();
-        }
-    }
-
-    function toggleWifi() {
-        const state = networkCenter.wifiEnabled ? "off" : "on";
-
-        wifiToggleProcess.command = ["nmcli", "radio", "wifi", state];
-
-        wifiToggleProcess.running = true;
-    }
 
     // ============================================================
     // SELECT NETWORK
@@ -423,20 +93,32 @@ Item {
             id: connectError
         }
 
-        onRunningChanged: if (!running) {
+        onExited: function (exitCode) {
             networkCenter.connecting = false;
-            networkCenter.errorMessage = connectError.text.trim();
 
-            if (networkCenter.errorMessage === "") {
-                networkCenter.errorMessage = "Unable to connect";
+            Wifi.refresh();
+
+            /*
+             * Stay on the detail view after a failure, so the reason
+             * can be read and a mistyped password corrected.
+             */
+            if (exitCode !== 0) {
+                networkCenter.errorMessage = networkCenter.nmcliError(connectError.text, "Unable to connect");
+
+                return;
             }
 
+            networkCenter.errorMessage = "";
             networkCenter.detailView = false;
             networkCenter.selectedNetwork = null;
             networkCenter.password = "";
-
-            networkCenter.refresh();
         }
+    }
+
+    function nmcliError(text, fallback) {
+        const message = text.trim().replace(/^Error: /, "");
+
+        return message !== "" ? message : fallback;
     }
 
     function connectNetwork() {
@@ -504,16 +186,16 @@ Item {
             networkCenter.detailView = false;
             networkCenter.selectedNetwork = null;
 
-            networkCenter.refresh();
+            Wifi.refresh();
         }
     }
 
     function disconnectNetwork() {
-        if (networkCenter.connectedDevice === "") {
+        if (Wifi.connectedDevice === "") {
             return;
         }
 
-        disconnectProcess.command = ["nmcli", "device", "disconnect", networkCenter.connectedDevice];
+        disconnectProcess.command = ["nmcli", "device", "disconnect", Wifi.connectedDevice];
 
         disconnectProcess.running = true;
     }
@@ -529,17 +211,18 @@ Item {
             id: forgetError
         }
 
-        onRunningChanged: if (!running) {
-            networkCenter.errorMessage = forgetError.text.trim();
+        onExited: function (exitCode) {
+            Wifi.refresh();
 
-            if (networkCenter.errorMessage === "") {
-                networkCenter.errorMessage = "Unable to forget network";
+            if (exitCode !== 0) {
+                networkCenter.errorMessage = networkCenter.nmcliError(forgetError.text, "Unable to forget network");
+
+                return;
             }
 
+            networkCenter.errorMessage = "";
             networkCenter.detailView = false;
             networkCenter.selectedNetwork = null;
-
-            networkCenter.refresh();
         }
     }
 
@@ -836,7 +519,9 @@ Item {
 
         networkCenter.opened = true;
 
-        networkCenter.refresh();
+        // Once the slide-down has finished.
+        if (networkCenter.section === "wifi")
+            Wifi.scanLater(500);
     }
 
     function close() {
@@ -876,14 +561,6 @@ Item {
     onBtPairableWantedChanged: {
         if (networkCenter.btAvailable)
             networkCenter.btAdapter.pairable = networkCenter.btPairableWanted;
-    }
-
-    // ============================================================
-    // INITIAL REFRESH
-    // ============================================================
-
-    Component.onCompleted: {
-        refresh();
     }
 
     // ============================================================
@@ -1216,7 +893,22 @@ Item {
                             Text {
                                 anchors.centerIn: parent
 
+                                id: refreshIcon
+
                                 text: "󰑐"
+
+                                RotationAnimation on rotation {
+                                    running: networkCenter.opened && (networkCenter.section === "bluetooth" ? networkCenter.btScanning : Wifi.scanning)
+
+                                    from: 0
+                                    to: 360
+
+                                    duration: 900
+
+                                    loops: Animation.Infinite
+
+                                    onStopped: refreshIcon.rotation = 0
+                                }
 
                                 color: refreshMouse.containsMouse ? Colors.text : Colors.subtext
 
@@ -1248,7 +940,7 @@ Item {
                                         return;
                                     }
 
-                                    networkCenter.scan();
+                                    Wifi.scan();
                                 }
                             }
                         }
@@ -1338,7 +1030,7 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
 
                                     onClicked: {
-                                        networkCenter.toggleWifi();
+                                        Wifi.toggle();
                                     }
                                 }
                             }
@@ -1449,21 +1141,15 @@ Item {
                             cursorShape: Qt.PointingHandCursor
 
                             onClicked: {
-                                for (let i = 0; i < networkCenter.networks.length; i++) {
-                                    if (networkCenter.networks[i].ssid === networkCenter.connectedSsid) {
-                                        networkCenter.selectNetwork({
-                                            ssid: networkCenter.connectedSsid,
-                                            signal: networkCenter.connectedSignal,
-                                            security: "connected",
-                                            secured: true,
-                                            connected: true,
-                                            saved: networkCenter.isSaved(networkCenter.connectedSsid),
-                                            visible: true
-                                        });
-
-                                        break;
-                                    }
-                                }
+                                networkCenter.selectNetwork({
+                                    ssid: networkCenter.connectedSsid,
+                                    signal: networkCenter.connectedSignal,
+                                    security: "connected",
+                                    secured: true,
+                                    connected: true,
+                                    saved: Wifi.isSaved(networkCenter.connectedSsid),
+                                    visible: true
+                                });
                             }
                         }
                     }
@@ -1473,7 +1159,7 @@ Item {
                     // =============================================
 
                     Text {
-                        visible: networkCenter.section === "wifi" && networkCenter.networks.length > 0
+                        visible: networkCenter.section === "wifi" && Wifi.networks.count > 0
 
                         text: "Available Networks"
 
@@ -1502,12 +1188,56 @@ Item {
 
                         spacing: 2
 
-                        model: networkCenter.networks
+                        model: Wifi.networks
+
+                        /*
+                         * `displaced` also restores opacity: a row
+                         * pushed aside mid-fade would otherwise stay
+                         * half transparent.
+                         */
+                        add: Transition {
+                            NumberAnimation {
+                                property: "opacity"
+
+                                from: 0
+                                to: 1
+
+                                duration: 160
+                            }
+                        }
+
+                        move: Transition {
+                            NumberAnimation {
+                                property: "y"
+
+                                duration: 180
+
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        displaced: Transition {
+                            NumberAnimation {
+                                property: "y"
+
+                                duration: 180
+
+                                easing.type: Easing.OutCubic
+                            }
+
+                            NumberAnimation {
+                                property: "opacity"
+
+                                to: 1
+
+                                duration: 160
+                            }
+                        }
 
                         delegate: Rectangle {
                             id: networkDelegate
 
-                            required property var modelData
+                            required property var model
 
                             width: networkList.width
 
@@ -1533,9 +1263,9 @@ Item {
 
                                 // Signal
                                 Text {
-                                    text: networkCenter.signalIcon(networkDelegate.modelData.signal)
+                                    text: networkCenter.signalIcon(networkDelegate.model.signal)
 
-                                    color: networkDelegate.modelData.visible ? Colors.text : Colors.subtext
+                                    color: networkDelegate.model.visible ? Colors.text : Colors.subtext
 
                                     font.pixelSize: 19
 
@@ -1549,7 +1279,7 @@ Item {
                                     spacing: 1
 
                                     Text {
-                                        text: networkDelegate.modelData.ssid
+                                        text: networkDelegate.model.ssid
 
                                         color: Colors.text
 
@@ -1565,7 +1295,7 @@ Item {
                                     }
 
                                     Text {
-                                        text: networkDelegate.modelData.saved ? (networkDelegate.modelData.visible ? networkDelegate.modelData.signal + "% • Saved" : "Saved network") : (networkDelegate.modelData.signal + "%")
+                                        text: networkDelegate.model.saved ? (networkDelegate.model.visible ? networkDelegate.model.signal + "% • Saved" : "Saved network") : (networkDelegate.model.signal + "%")
 
                                         color: Colors.subtext
 
@@ -1579,7 +1309,7 @@ Item {
 
                                 // Saved indicator
                                 Text {
-                                    visible: networkDelegate.modelData.saved
+                                    visible: networkDelegate.model.saved
 
                                     text: "󰌾"
 
@@ -1592,7 +1322,7 @@ Item {
 
                                 // Security indicator
                                 Text {
-                                    visible: networkDelegate.modelData.secured && !networkDelegate.modelData.saved
+                                    visible: networkDelegate.model.secured && !networkDelegate.model.saved
 
                                     text: "󰌾"
 
@@ -1614,7 +1344,17 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
 
                                 onClicked: {
-                                    networkCenter.selectNetwork(networkDelegate.modelData);
+                                    const network = networkDelegate.model;
+
+                                    networkCenter.selectNetwork({
+                                        ssid: network.ssid,
+                                        signal: network.signal,
+                                        security: network.security,
+                                        secured: network.secured,
+                                        connected: false,
+                                        saved: network.saved,
+                                        visible: network.visible
+                                    });
                                 }
                             }
                         }
@@ -1653,13 +1393,13 @@ Item {
                     // =============================================
 
                     Text {
-                        visible: networkCenter.section === "wifi" && networkCenter.wifiEnabled && !networkCenter.loading && networkCenter.networks.length === 0
+                        visible: networkCenter.section === "wifi" && networkCenter.wifiEnabled && !Wifi.loading && Wifi.networks.count === 0
 
                         Layout.fillWidth: true
 
                         Layout.fillHeight: true
 
-                        text: "No networks found"
+                        text: Wifi.scanning ? "Searching for networks…" : "No networks found"
 
                         color: Colors.subtext
 

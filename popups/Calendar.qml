@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../theme"
+import "../services"
 
 Item {
     id: calendar
@@ -11,7 +12,11 @@ Item {
     // DATE STATE
     // ============================================================
 
-    property date currentDate: new Date()
+    readonly property date currentDate: DayTracker.today
+
+    // Changing month or picking a day breaks the bindings below, so
+    // move to the new day explicitly when it rolls over.
+    onCurrentDateChanged: goToToday()
 
     property int displayedMonth: currentDate.getMonth()
     property int displayedYear: currentDate.getFullYear()
@@ -31,18 +36,14 @@ Item {
     // TODAY
     // ============================================================
 
-    function getToday() {
-        return new Date();
-    }
-
     function isCurrentMonth() {
-        const now = new Date();
+        const now = currentDate;
 
         return (displayedMonth === now.getMonth() && displayedYear === now.getFullYear());
     }
 
     function isToday(day, month, year) {
-        const now = new Date();
+        const now = currentDate;
 
         return (day === now.getDate() && month === now.getMonth() && year === now.getFullYear());
     }
@@ -85,7 +86,7 @@ Item {
     }
 
     function goToToday() {
-        const now = new Date();
+        const now = currentDate;
 
         displayedMonth = now.getMonth();
         displayedYear = now.getFullYear();

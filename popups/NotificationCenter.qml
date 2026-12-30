@@ -44,13 +44,11 @@ Item {
     }
 
     function isToday(date) {
-        return isSameDay(date, new Date());
+        return isSameDay(date, DayTracker.today);
     }
 
     function isYesterday(date) {
-        const today = startOfDay(new Date());
-
-        const yesterday = new Date(today);
+        const yesterday = startOfDay(DayTracker.today);
 
         yesterday.setDate(yesterday.getDate() - 1);
 

@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 
 import "../theme"
 import "../popups"
+import "../services"
 import "."
 
 PanelWindow {
@@ -205,6 +206,13 @@ PanelWindow {
         x: (topbar.width - topbar.barWidth) / 2 + topbar.barWidth - width - 10
 
         y: topbar.barHeight + 8
+    }
+
+    // Both panels show Wi-Fi, so either one being open keeps it live.
+    Binding {
+        target: Wifi
+        property: "active"
+        value: networkCenter.opened || controlCenter.opened
     }
 
     NetworkCenter {
