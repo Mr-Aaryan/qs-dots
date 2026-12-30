@@ -24,8 +24,11 @@ Item {
     // ============================================================
 
     /*
-     * Full history, newest first. Entries are { notification,
+     * Full history, newest first. Entries are { id, notification,
      * timestamp, read, appName, summary, body }.
+     *
+     * Compare entries by `id`, never with ===: a list hands its rows
+     * copies of them, not the objects in here.
      *
      * The text is copied because `notification` turns null as soon as
      * the app that sent it withdraws it, which can be at any moment.
@@ -44,6 +47,8 @@ Item {
     property var popups: []
 
     property int historyLimit: 100
+
+    property int lastId: 0
 
     // Arrived since the notification center was last open.
     property int unread: 0
@@ -86,6 +91,7 @@ Item {
             notification.tracked = true;
 
             const entry = {
+                id: ++root.lastId,
                 notification: notification,
                 timestamp: new Date(),
                 read: root.viewing,
@@ -106,8 +112,7 @@ Item {
             /*
              * Do Not Disturb silences the toast but still files the
              * notification, so nothing is lost. The shell's own alerts
-             * get through: the timer is the only one, and going off is
-             * what it was set for.
+             * get through: see Alert.
              */
             if (!Settings.dnd || notification.appName === "Quickshell")
                 root.showPopup(entry);
@@ -203,9 +208,9 @@ Item {
         if (!entry)
             return;
 
-        root.notifications = root.notifications.filter(current => current !== entry);
+        root.notifications = root.notifications.filter(current => current.id !== entry.id);
 
-        root.popups = root.popups.filter(popup => popup.entry !== entry);
+        root.popups = root.popups.filter(popup => popup.entry.id !== entry.id);
 
         root.countUnread();
 

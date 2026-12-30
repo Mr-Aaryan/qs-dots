@@ -11,7 +11,7 @@ PanelWindow {
     id: topbar
 
     property int barHeight: 28
-    property int barWidth: 520
+    property int barWidth: 580
 
     /*
      * Breathing room between the screen edge and the bar. Added to
@@ -403,6 +403,10 @@ PanelWindow {
                 anchors.centerIn: parent
 
                 spacing: 2
+
+                TasksIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                }
 
                 BatteryIcon {
                     anchors.verticalCenter: parent.verticalCenter

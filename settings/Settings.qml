@@ -23,6 +23,9 @@ Io.FileView {
      */
     property bool osdMuted: false
 
+    // Today's tasks and the note, on the desktop.
+    property bool stickyNote: true
+
     readonly property string settingsFile: Quickshell.env("HOME") + "/.config/quickshell/settings.json"
 
     path: root.settingsFile
@@ -35,6 +38,7 @@ Io.FileView {
         root.profileImage = settings.profileImage ?? root.profileImage;
         root.dnd = settings.dnd ?? root.dnd;
         root.osdMuted = settings.osdMuted ?? root.osdMuted;
+        root.stickyNote = settings.stickyNote ?? root.stickyNote;
 
         console.log("Settings loaded");
         console.log("Username:", root.userName);
@@ -48,7 +52,8 @@ Io.FileView {
             userName: root.userName,
             profileImage: root.profileImage,
             dnd: root.dnd,
-            osdMuted: root.osdMuted
+            osdMuted: root.osdMuted,
+            stickyNote: root.stickyNote
         }, null, 4));
     }
 

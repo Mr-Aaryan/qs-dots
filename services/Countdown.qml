@@ -1,8 +1,6 @@
 pragma Singleton
 
 import QtQuick
-import Quickshell
-import Quickshell.Io
 
 /*
  * The countdown timer, shared by the control center that starts it
@@ -53,26 +51,8 @@ Item {
         onTriggered: {
             root.remaining = Math.max(0, Math.ceil((root.endsAt - Date.now()) / 1000));
 
-            if (root.remaining === 0) {
-                notifyProcess.running = true;
-                soundProcess.running = true;
-            }
+            if (root.remaining === 0)
+                Alert.show("Timer", "Time's up");
         }
-    }
-
-    /*
-     * The app name is what lets this through Do Not Disturb. See
-     * Notifications.
-     */
-    Process {
-        id: notifyProcess
-
-        command: ["notify-send", "-u", "critical", "-a", "Quickshell", "Timer", "Time's up"]
-    }
-
-    Process {
-        id: soundProcess
-
-        command: ["paplay", Quickshell.env("HOME") + "/.config/quickshell/assets/sounds/timer.wav"]
     }
 }

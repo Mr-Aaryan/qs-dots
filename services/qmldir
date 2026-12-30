@@ -6,3 +6,6 @@ singleton Wifi 1.0 Wifi.qml
 singleton Storage 1.0 Storage.qml
 singleton Countdown 1.0 Countdown.qml
 singleton Recorder 1.0 Recorder.qml
+singleton Alert 1.0 Alert.qml
+singleton Tasks 1.0 Tasks.qml
+singleton StickyNote 1.0 StickyNote.qml

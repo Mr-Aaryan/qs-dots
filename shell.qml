@@ -16,6 +16,7 @@ import "./topbar"
 import "./osd"
 import "./launcher"
 import "./session"
+import "./notes"
 
 ShellRoot {
     id: root
@@ -29,4 +30,8 @@ ShellRoot {
     AppLauncher {}
 
     PowerMenu {}
+
+    NotesPanel {}
+
+    Sticky {}
 }
